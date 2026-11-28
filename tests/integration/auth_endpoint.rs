@@ -8,36 +8,6 @@ use sqlx::PgPool;
 use tower_service::Service;
 
 #[sqlx::test]
-async fn register_user(pool: PgPool) {
-    let mut app = create_test_app(pool);
-
-    let resp = app
-        .call(
-            Request::builder()
-                .method("POST")
-                .uri("/api/v1/auth/register")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    json!({
-                        "name": "Alice",
-                        "email": "alice@example.com",
-                        "username": "alice",
-                        "password": "pass123"
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(resp.status(), StatusCode::CREATED);
-    let body = body_to_value(resp.into_body()).await;
-    assert_eq!(body["username"], "alice");
-    assert_eq!(body["name"], "Alice");
-}
-
-#[sqlx::test]
 async fn login_user(pool: PgPool) {
     storm_api::services::user_service::register(
         &pool,
@@ -125,47 +95,6 @@ async fn login_nonexistent_user(pool: PgPool) {
         .unwrap();
 
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-}
-
-#[sqlx::test]
-async fn register_duplicate_username_returns_error(pool: PgPool) {
-    let mut app = create_test_app(pool);
-
-    let body = json!({
-        "name": "First",
-        "email": "first@example.com",
-        "username": "duplicate",
-        "password": "pass123"
-    })
-    .to_string();
-
-    let resp = app
-        .call(
-            Request::builder()
-                .method("POST")
-                .uri("/api/v1/auth/register")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body.clone()))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::CREATED);
-
-    let resp = app
-        .call(
-            Request::builder()
-                .method("POST")
-                .uri("/api/v1/auth/register")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(body))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert!(
-        resp.status() == StatusCode::CONFLICT || resp.status() == StatusCode::INTERNAL_SERVER_ERROR
-    );
 }
 
 #[sqlx::test]

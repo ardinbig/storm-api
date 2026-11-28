@@ -169,7 +169,9 @@ fn malformed_idempotency_header_error() -> AppError {
     AppError::BadRequest(MALFORMED_IDEMPOTENCY_HEADER_MESSAGE.into())
 }
 
-fn parse_idempotency_key(headers: &axum::http::HeaderMap) -> Result<Option<String>, AppError> {
+pub fn parse_idempotency_key(
+    headers: &axum::http::HeaderMap,
+) -> Result<Option<String>, AppError> {
     let values = headers.get_all(idempotency_header_name());
     let mut iter = values.iter();
     let Some(first) = iter.next() else {

@@ -14,4 +14,5 @@ pub mod consumption_service;
 pub mod customer_service;
 pub mod price_service;
 pub mod transaction_service;
+pub(crate) mod user_provisioning;
 pub mod user_service;

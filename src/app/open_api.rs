@@ -31,7 +31,10 @@ use crate::{
         },
         price::{CreatePriceRequest, FuelPrice},
         transaction::{Transaction, WithdrawalRequest, WithdrawalResponse},
-        user::{AuthResponse, LoginRequest, MeResponse, RegisterRequest, UserInfo},
+        user::{
+            AuthResponse, LoginRequest, MeResponse, ProvisionUserRequest, ProvisionUserRole,
+            ProvisionedUser, UserInfo,
+        },
     },
 };
 
@@ -40,7 +43,6 @@ use crate::{
 #[openapi(
     info(
         title = "Storm API",
-        version = "0.1.6",
         description = "Fuel station management REST API — NFC card balances, agent withdrawals with commission, fuel consumption logging, and MLM loyalty bonuses.",
     ),
     paths(
@@ -50,10 +52,10 @@ use crate::{
         health_handler::metrics,
         // Auth
         auth_handler::login,
-        auth_handler::register,
         auth_handler::logout,
         // Users
         user_handler::me,
+        user_handler::provision,
         // Agents
         agent_handler::list_agents,
         agent_handler::get_agent,
@@ -108,7 +110,8 @@ use crate::{
     components(
         schemas(
             ErrorResponse,
-            LoginRequest, RegisterRequest, AuthResponse, UserInfo, MeResponse,
+            LoginRequest, AuthResponse, UserInfo, MeResponse,
+            ProvisionUserRequest, ProvisionUserRole, ProvisionedUser,
             AgentLoginRequest, CreateAgentRequest, UpdateAgentPasswordRequest,
             UpdateAgentRequest, AgentRegisterCustomerRequest, AgentAuthResponse,
             AgentInfo, AgentHistoryRow,
@@ -129,7 +132,7 @@ use crate::{
     tags(
         (name = "Health", description = "Liveness, readiness, and metrics"),
         (name = "Auth", description = "System user authentication"),
-        (name = "Users", description = "Current user identity"),
+        (name = "Users", description = "Current user identity and system account provisioning"),
         (name = "Agents", description = "Agent accounts, login, history, and customer registration"),
         (name = "Cards", description = "NFC card management and balance checks"),
         (name = "Categories", description = "Vehicle/customer categories"),

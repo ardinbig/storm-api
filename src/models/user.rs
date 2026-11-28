@@ -40,8 +40,7 @@ pub struct LoginRequest {
     pub password: String,
 }
 
-/// Request body for `POST /api/v1/auth/register`.
-#[derive(Debug, Deserialize, ToSchema)]
+/// Input for trusted service-layer creation of an ordinary account.
 pub struct RegisterRequest {
     /// Display name.
     pub name: String,
@@ -51,6 +50,56 @@ pub struct RegisterRequest {
     pub username: String,
     /// Plaintext password (will be Argon2-hashed before storage).
     pub password: String,
+}
+
+/// Roles that can be provisioned through the API. Superadmin is seed-only.
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProvisionUserRole {
+    /// Station/system user.
+    User,
+    /// Administrator. Only the superadmin can grant this role.
+    Admin,
+}
+
+impl ProvisionUserRole {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Admin => "admin",
+        }
+    }
+}
+
+/// Request body for authenticated `POST /api/v1/users`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProvisionUserRequest {
+    /// Display name, trimmed before storage.
+    #[schema(min_length = 1, max_length = 255)]
+    pub name: String,
+    /// Unique login identifier; `suadmin` is reserved.
+    #[schema(min_length = 1, max_length = 255)]
+    pub username: String,
+    /// Optional email address, trimmed before storage.
+    #[schema(max_length = 255)]
+    pub email: Option<String>,
+    /// Password, preserved byte-for-byte and stored only as an Argon2 hash.
+    /// Length is 8 to 128 UTF-8 bytes.
+    #[schema(write_only = true, format = Password, min_length = 8, max_length = 128)]
+    pub password: String,
+    /// Role to grant to the new account.
+    pub role: ProvisionUserRole,
+}
+
+/// Receipt for a successful system account creation (no password or token).
+#[derive(Serialize, ToSchema)]
+pub struct ProvisionedUser {
+    #[serde(flatten)]
+    /// The account's public profile.
+    pub user: UserInfo,
+    /// The granted role.
+    pub role: ProvisionUserRole,
 }
 
 /// JWT claims embedded in every token issued by the API.

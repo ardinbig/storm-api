@@ -11,3 +11,4 @@ mod customers_agents;
 mod infra_auth;
 mod pricing;
 mod transactions;
+mod user_provisioning;
