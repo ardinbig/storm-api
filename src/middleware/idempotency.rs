@@ -169,9 +169,7 @@ fn malformed_idempotency_header_error() -> AppError {
     AppError::BadRequest(MALFORMED_IDEMPOTENCY_HEADER_MESSAGE.into())
 }
 
-pub fn parse_idempotency_key(
-    headers: &axum::http::HeaderMap,
-) -> Result<Option<String>, AppError> {
+pub fn parse_idempotency_key(headers: &axum::http::HeaderMap) -> Result<Option<String>, AppError> {
     let values = headers.get_all(idempotency_header_name());
     let mut iter = values.iter();
     let Some(first) = iter.next() else {
@@ -412,8 +410,6 @@ pub async fn idempotency_middleware(
         return response;
     }
 
-    let status = response.status();
-    let headers = response.headers().clone();
     let (parts, body) = response.into_parts();
     let body_bytes = match to_bytes(body, IDEMPOTENCY_BODY_CAP_BYTES + 1).await {
         Ok(bytes) => bytes,
@@ -435,15 +431,16 @@ pub async fn idempotency_middleware(
     }
 
     let cached = CachedResponse {
-        status: status.as_u16(),
-        headers: headers
+        status: parts.status.as_u16(),
+        headers: parts
+            .headers
             .iter()
             .map(|(name, value)| CachedHeader {
                 name: name.to_string(),
                 value: value.as_bytes().to_vec(),
             })
             .collect(),
-        body: body_bytes.clone().to_vec(),
+        body: body_bytes.to_vec(),
     };
 
     if let Ok(payload) = serde_json::to_string(&cached)

@@ -326,10 +326,15 @@ async fn successful_response_is_cached_and_replayed(pool: PgPool) {
                 async move {
                     calls.fetch_add(1, Ordering::SeqCst);
                     axum::response::Response::builder()
-                        .status(StatusCode::OK)
-                        .header(header::CONTENT_TYPE, "application/json")
-                        .header(header::CONTENT_LENGTH, "11")
-                        .body(Body::from("{\"ok\":true}"))
+                        .status(StatusCode::CREATED)
+                        .header(header::CONTENT_TYPE, "application/octet-stream")
+                        .header(header::CONTENT_LENGTH, "3")
+                        .header("x-receipt", "first")
+                        .header(
+                            "x-receipt",
+                            header::HeaderValue::from_bytes(&[0xff]).unwrap(),
+                        )
+                        .body(Body::from(&[0x00, 0xff, 0x7f][..]))
                         .unwrap()
                 }
             }),
@@ -356,9 +361,21 @@ async fn successful_response_is_cached_and_replayed(pool: PgPool) {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = body_to_value(response.into_body()).await;
-        assert_eq!(body["ok"], true);
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/octet-stream"
+        );
+        assert_eq!(response.headers()[header::CONTENT_LENGTH], "3");
+        let receipts: Vec<_> = response
+            .headers()
+            .get_all("x-receipt")
+            .iter()
+            .map(header::HeaderValue::as_bytes)
+            .collect();
+        assert_eq!(receipts, [b"first".as_slice(), &[0xff]]);
+        let body = axum::body::to_bytes(response.into_body(), 3).await.unwrap();
+        assert_eq!(body.as_ref(), &[0x00, 0xff, 0x7f]);
     }
 
     assert_eq!(calls.load(Ordering::SeqCst), 1);
