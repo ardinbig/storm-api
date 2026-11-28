@@ -17,8 +17,8 @@ async fn user_login_fails_closed_when_token_expiry_is_out_of_range(pool: PgPool)
             password: fixture_password.clone(),
         },
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
     let mut config = crate::common::test_config();
     config.jwt_expiry_hours = i64::MAX;
 
@@ -239,8 +239,8 @@ async fn regular_system_user_issued_token_still_carries_user_role(pool: PgPool) 
             password: "alice.pass".into(),
         },
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
 
     let config = storm_api::state::app_state::AuthConfig {
         jwt_secret: "role-check-secret".into(),
@@ -268,8 +268,8 @@ async fn seed_super_admin_does_not_affect_other_users(pool: PgPool) {
             password: "alice.pass".into(),
         },
     )
-        .await
-        .unwrap();
+    .await
+    .unwrap();
 
     set_default_admin_password();
     user_service::seed_super_admin(&pool).await.unwrap();
@@ -332,11 +332,11 @@ async fn system_roles_migration_preserves_existing_credentials(pool: PgPool) {
          ($1, 'Previous Administrator', 'suadmin', 'old-root-hash'),
          ($2, 'Previous Station User', 'existing', 'old-user-hash')",
     )
-        .bind(root)
-        .bind(user)
-        .execute(&pool)
-        .await
-        .unwrap();
+    .bind(root)
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::raw_sql(include_str!("../../migrations/005_system_user_roles.sql"))
         .execute(&pool)
         .await
@@ -344,11 +344,11 @@ async fn system_roles_migration_preserves_existing_credentials(pool: PgPool) {
     let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT id, role, password FROM users WHERE id IN ($1, $2) ORDER BY username",
     )
-        .bind(root)
-        .bind(user)
-        .fetch_all(&pool)
-        .await
-        .unwrap();
+    .bind(root)
+    .bind(user)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
     assert_eq!(
         rows,
         [
