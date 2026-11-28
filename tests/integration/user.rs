@@ -281,3 +281,79 @@ async fn seed_super_admin_does_not_affect_other_users(pool: PgPool) {
 
     assert_eq!(count.0, 2);
 }
+
+#[sqlx::test]
+async fn persisted_admin_role_is_used_for_login(pool: PgPool) {
+    let input = storm_api::models::user::RegisterRequest {
+        name: "Delegated administrator".into(),
+        email: None,
+        username: "delegated".into(),
+        password: "fixture-pass-681".into(),
+    };
+    let user = user_service::register(&pool, &input).await.unwrap();
+    let role: String = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
+        .bind(user.id)
+        .fetch_one(&pool)
+        .await
+        .expect("stored role exists after migration");
+    assert_eq!(role, "user");
+    sqlx::query("UPDATE users SET role = 'admin' WHERE id = $1")
+        .bind(user.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let cfg = crate::common::test_config();
+    let auth = user_service::authenticate(&pool, &cfg, &input.username, &input.password)
+        .await
+        .unwrap();
+    let claims = storm_api::services::auth_service::verify_token(&cfg, &auth.token).unwrap();
+    assert_eq!(claims.role, "admin");
+    let forbidden_root = sqlx::query("UPDATE users SET role = 'superadmin' WHERE id = $1")
+        .bind(user.id)
+        .execute(&pool)
+        .await;
+    assert!(forbidden_root.is_err());
+}
+
+#[sqlx::test(migrations = false)]
+async fn system_roles_migration_preserves_existing_credentials(pool: PgPool) {
+    for migration in [
+        include_str!("../../migrations/001_init.sql"),
+        include_str!("../../migrations/002_agent_station_link.sql"),
+        include_str!("../../migrations/003_protect_suadmin.sql"),
+        include_str!("../../migrations/004_house_account.sql"),
+    ] {
+        sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+    }
+    let root = Uuid::new_v4();
+    let user = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO users (id, name, username, password) VALUES
+         ($1, 'Previous Administrator', 'suadmin', 'old-root-hash'),
+         ($2, 'Previous Station User', 'existing', 'old-user-hash')",
+    )
+    .bind(root)
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!("../../migrations/005_system_user_roles.sql"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT id, role, password FROM users WHERE id IN ($1, $2) ORDER BY username",
+    )
+    .bind(root)
+    .bind(user)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        rows,
+        [
+            (user, "user".into(), "old-user-hash".into()),
+            (root, "superadmin".into(), "old-root-hash".into()),
+        ]
+    );
+}

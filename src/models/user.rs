@@ -1,8 +1,8 @@
 //! System user types for authentication and authorization.
 //!
 //! The `users` table holds station/operator accounts that log in via
-//! `/api/v1/auth/login` and receive a JWT with `role = "user"`, except
-//! for `suadmin`, which receives `role = "admin"`.
+//! `/api/v1/auth/login`. Persisted admin and superadmin roles both use the
+//! stable JWT claim `role = "admin"`; ordinary accounts use `"user"`.
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -26,6 +26,9 @@ pub struct SystemUser {
     pub password: String,
     /// Unique login identifier.
     pub username: String,
+    /// Stored privilege; never inferred from the submitted username.
+    #[serde(skip_serializing)]
+    pub role: String,
 }
 
 /// Request body for `POST /api/v1/auth/login`.
@@ -59,8 +62,8 @@ pub struct Claims {
     pub exp: i64,
     /// Issued-at timestamp (Unix epoch seconds).
     pub iat: i64,
-    /// Role indicator: `"admin"` for `suadmin`, `"user"` for other system
-    /// users, and `"agent"` for agents.
+    /// Role indicator: `"admin"` for privileged system users, `"user"` for
+    /// ordinary system users, and `"agent"` for agents.
     pub role: String,
 }
 
