@@ -23,12 +23,12 @@ async fn login(app: &TestApp, username: &str, password: &str) -> String {
         "/api/v1/auth/login",
         &json!({"username": username, "password": password}),
     )
-    .await
-    .error_for_status()
-    .unwrap()
-    .json::<Value>()
-    .await
-    .unwrap()["token"]
+        .await
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap()["token"]
         .as_str()
         .unwrap()
         .into()
@@ -86,8 +86,8 @@ async fn roles_control_provisioning_and_logins() {
             Some("no-root"),
             &payload("root2", "superadmin")
         )
-        .await
-        .status(),
+            .await
+            .status(),
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
@@ -103,8 +103,8 @@ async fn roles_control_provisioning_and_logins() {
             Some("root-can-create-user"),
             &payload("root-created-user", "user")
         )
-        .await
-        .status(),
+            .await
+            .status(),
         StatusCode::CREATED
     );
     for (token, body, expected) in [
@@ -232,7 +232,7 @@ async fn provisioning_validates_keys_and_normalizes_public_fields() {
             "validation-user",
             "  Intentional whitespace  "
         )
-        .await
-        .is_ok()
+            .await
+            .is_ok()
     );
 }
