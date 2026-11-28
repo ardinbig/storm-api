@@ -138,7 +138,7 @@ async fn e2e_swagger_documents_live_routes() {
     let response = app.get("/api-doc/openapi.json").await;
     assert_eq!(response.status(), 200);
     let doc: serde_json::Value = response.json().await.unwrap();
-    assert_eq!(doc["info"]["version"], "0.1.6");
+    assert_eq!(doc["info"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         doc["components"]["securitySchemes"]["bearer"]["scheme"],
         "bearer"

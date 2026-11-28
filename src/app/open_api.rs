@@ -43,6 +43,7 @@ use crate::{
 #[openapi(
     info(
         title = "Storm API",
+        version = env!("CARGO_PKG_VERSION"),
         description = "Fuel station management REST API — NFC card balances, agent withdrawals with commission, fuel consumption logging, and MLM loyalty bonuses.",
     ),
     paths(

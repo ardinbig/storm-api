@@ -160,7 +160,9 @@ storm-api/
 ## Using Swagger UI
 
 Open `/api/v1/docs/` on the API server. The interactive documentation uses
-that server and loads its schema from `/api-doc/openapi.json`. For protected
+that server and loads its schema from `/api-doc/openapi.json`. The schema
+version comes from `Cargo.toml`, which the [Release-plz](https://release-plz.dev/docs)
+release PR updates. Do not bump the Swagger version separately. For protected
 operations, sign in with `POST /api/v1/auth/login` (system user) or
 `POST /api/v1/agents/login` (agent), copy the `token`, and enter it in
 **Authorize** without a `Bearer ` prefix. Swagger UI adds the prefix.
