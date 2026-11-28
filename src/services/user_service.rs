@@ -14,8 +14,8 @@ use crate::{
 /// Authenticates a system user by username and password.
 ///
 /// Looks up the user in the `users` table, verifies the password with
-/// Argon2, and on success issues a JWT with `role = "admin"` for
-/// `suadmin` or `role = "user"` for other system users.
+/// Argon2, and on success issues a JWT for the persisted privilege.
+/// Superadmin and admin both keep the existing `role = "admin"` claim.
 ///
 /// # Errors
 ///
@@ -29,7 +29,7 @@ pub async fn authenticate(
     password: &str,
 ) -> Result<AuthResponse, AppError> {
     let user = sqlx::query_as::<_, SystemUser>(
-        "SELECT id, name, email, password, username FROM users WHERE username = $1",
+        "SELECT id, name, email, password, username, role FROM users WHERE username = $1",
     )
     .bind(username)
     .fetch_optional(pool)
@@ -40,7 +40,7 @@ pub async fn authenticate(
         return Err(AppError::Unauthorized);
     }
 
-    let role = if user.username == "suadmin" {
+    let role = if matches!(user.role.as_str(), "admin" | "superadmin") {
         "admin"
     } else {
         "user"
@@ -80,8 +80,8 @@ pub async fn seed_super_admin(pool: &PgPool) -> Result<(), AppError> {
     let id = Uuid::new_v4();
 
     sqlx::query(
-        "INSERT INTO users (id, name, email, password, username)
-         VALUES ($1, $2, $3, $4, $5)
+        "INSERT INTO users (id, name, email, password, username, role)
+         VALUES ($1, $2, $3, $4, $5, 'superadmin')
          ON CONFLICT (username)
          DO UPDATE SET
              name     = EXCLUDED.name,
@@ -117,7 +117,7 @@ pub async fn register(pool: &PgPool, input: &RegisterRequest) -> Result<SystemUs
     let user = sqlx::query_as::<_, SystemUser>(
         "INSERT INTO users (id, name, email, password, username)
          VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, name, email, password, username",
+         RETURNING id, name, email, password, username, role",
     )
     .bind(id)
     .bind(&input.name)

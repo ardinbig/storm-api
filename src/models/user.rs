@@ -1,8 +1,8 @@
 //! System user types for authentication and authorization.
 //!
 //! The `users` table holds station/operator accounts that log in via
-//! `/api/v1/auth/login` and receive a JWT with `role = "user"`, except
-//! for `suadmin`, which receives `role = "admin"`.
+//! `/api/v1/auth/login`. Persisted admin and superadmin roles both use the
+//! stable JWT claim `role = "admin"`; ordinary accounts use `"user"`.
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -26,6 +26,9 @@ pub struct SystemUser {
     pub password: String,
     /// Unique login identifier.
     pub username: String,
+    /// Stored privilege; never inferred from the submitted username.
+    #[serde(skip_serializing)]
+    pub role: String,
 }
 
 /// Request body for `POST /api/v1/auth/login`.
@@ -37,8 +40,7 @@ pub struct LoginRequest {
     pub password: String,
 }
 
-/// Request body for `POST /api/v1/auth/register`.
-#[derive(Debug, Deserialize, ToSchema)]
+/// Input for trusted service-layer creation of an ordinary account.
 pub struct RegisterRequest {
     /// Display name.
     pub name: String,
@@ -50,6 +52,56 @@ pub struct RegisterRequest {
     pub password: String,
 }
 
+/// Roles that can be provisioned through the API. Superadmin is seed-only.
+#[derive(Clone, Copy, Deserialize, Serialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProvisionUserRole {
+    /// Station/system user.
+    User,
+    /// Administrator. Only the superadmin can grant this role.
+    Admin,
+}
+
+impl ProvisionUserRole {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Admin => "admin",
+        }
+    }
+}
+
+/// Request body for authenticated `POST /api/v1/users`.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProvisionUserRequest {
+    /// Display name, trimmed before storage.
+    #[schema(min_length = 1, max_length = 255)]
+    pub name: String,
+    /// Unique login identifier; `suadmin` is reserved.
+    #[schema(min_length = 1, max_length = 255)]
+    pub username: String,
+    /// Optional email address, trimmed before storage.
+    #[schema(max_length = 255)]
+    pub email: Option<String>,
+    /// Password, preserved byte-for-byte and stored only as an Argon2 hash.
+    /// Length is 8 to 128 UTF-8 bytes.
+    #[schema(write_only = true, format = Password, min_length = 8, max_length = 128)]
+    pub password: String,
+    /// Role to grant to the new account.
+    pub role: ProvisionUserRole,
+}
+
+/// Receipt for a successful system account creation (no password or token).
+#[derive(Serialize, ToSchema)]
+pub struct ProvisionedUser {
+    #[serde(flatten)]
+    /// The account's public profile.
+    pub user: UserInfo,
+    /// The granted role.
+    pub role: ProvisionUserRole,
+}
+
 /// JWT claims embedded in every token issued by the API.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Claims {
@@ -59,8 +111,8 @@ pub struct Claims {
     pub exp: i64,
     /// Issued-at timestamp (Unix epoch seconds).
     pub iat: i64,
-    /// Role indicator: `"admin"` for `suadmin`, `"user"` for other system
-    /// users, and `"agent"` for agents.
+    /// Role indicator: `"admin"` for privileged system users, `"user"` for
+    /// ordinary system users, and `"agent"` for agents.
     pub role: String,
 }
 

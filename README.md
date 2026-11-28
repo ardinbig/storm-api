@@ -160,16 +160,28 @@ storm-api/
 ## Using Swagger UI
 
 Open `/api/v1/docs/` on the API server. The interactive documentation uses
-that server and loads its schema from `/api-doc/openapi.json`. For protected
+that server and loads its schema from `/api-doc/openapi.json`. The schema
+version comes from `Cargo.toml`, which the [Release-plz](https://release-plz.dev/docs)
+release PR updates. Do not bump the Swagger version separately. For protected
 operations, sign in with `POST /api/v1/auth/login` (system user) or
 `POST /api/v1/agents/login` (agent), copy the `token`, and enter it in
 **Authorize** without a `Bearer ` prefix. Swagger UI adds the prefix.
 
 ---
 
+## System user provisioning
+
+
+- **Endpoint:** `POST /api/v1/users` with an admin bearer token and `Content-Type: application/json`.
+- **Required header:** `X-Idempotency-Key` (1–128 bytes after trimming, no commas, no duplicate headers).
+- **Body:** `name`, `username`, `password`, and `role` (`user` or `admin`); `email` is optional.
+- **Permissions:** Admins can create `user` accounts; only the seeded superadmin can create `admin` accounts. Creating another superadmin or using the reserved `suadmin` username is blocked. The caller's database role is checked before any write or replay.
+- **Response (`201 Created`):** Returns `id`, `name`, `email`, `username`, and `role`-never a password, hash, or token.
+- **Idempotency:** Retrying the exact same normalized payload with the same key returns the existing account ID instead of creating a duplicate. Keys are stored atomically in PostgreSQL (independent of Redis) as long as the account exists and still matches the original fields and password. Changed payloads or duplicate usernames return `409`.
+
 ## Idempotency
 
-Authenticated mutating routes (`POST`, `PUT`, `PATCH`, `DELETE` under the protected router, including `POST /api/v1/auth/logout`) accept an optional `X-Idempotency-Key` header.
+Except for system user provisioning above, authenticated mutating routes (`POST`, `PUT`, `PATCH`, `DELETE` under the protected router, including `POST /api/v1/auth/logout`) accept an optional `X-Idempotency-Key` header.
 
 - Missing header: request proceeds normally.
 - Malformed header, repeated header, or comma-joined value: `400 Bad Request`.

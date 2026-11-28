@@ -4,6 +4,8 @@
 //! (`Paginated*Response`) so that utoipa can produce named, non-generic
 //! OpenAPI schemas without relying on unstable generic-alias features.
 
+use std::num::NonZeroU32;
+
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -14,6 +16,30 @@ use crate::models::{
 
 /// Number of items returned per page across all paginated endpoints.
 pub const PAGE_SIZE: u32 = 10;
+
+/// A normalized one-based page and its SQL window.
+#[derive(Clone, Copy)]
+pub(crate) struct Page(NonZeroU32);
+
+impl Page {
+    pub(crate) const LIMIT: i64 = PAGE_SIZE as i64;
+
+    pub(crate) fn new(number: u32) -> Option<Self> {
+        NonZeroU32::new(number).map(Self)
+    }
+
+    pub(crate) fn clamped(number: u32) -> Self {
+        Self::new(number).unwrap_or(Self(NonZeroU32::MIN))
+    }
+
+    pub(crate) const fn number(self) -> u32 {
+        self.0.get()
+    }
+
+    pub(crate) fn offset(self) -> i64 {
+        (i64::from(self.number()) - 1) * Self::LIMIT
+    }
+}
 
 // Activity item
 // =============
@@ -82,17 +108,18 @@ macro_rules! paginated_response {
             /// Build from a page of `data`, a 1-based `page` number, and the
             /// `total_items` count.  `page` is clamped to `1` if `0` is given.
             pub fn new(data: Vec<$item>, page: u32, total_items: i64) -> Self {
-                let page = page.max(1);
-                let total_pages = ((total_items as f64 / PAGE_SIZE as f64).ceil() as u32).max(1);
+                let page = Page::clamped(page);
+                let total_pages =
+                    ((total_items as f64 / f64::from(PAGE_SIZE)).ceil() as u32).max(1);
                 Self {
                     data,
-                    page,
+                    page: page.number(),
                     page_size: PAGE_SIZE,
                     total_items,
                     total_pages,
-                    has_next_page: page < total_pages,
-                    has_prev_page: page > 1,
-                    remaining_items: (total_items - page as i64 * PAGE_SIZE as i64).max(0),
+                    has_next_page: page.number() < total_pages,
+                    has_prev_page: page.number() > 1,
+                    remaining_items: (total_items - (page.offset() + Page::LIMIT)).max(0),
                 }
             }
         }

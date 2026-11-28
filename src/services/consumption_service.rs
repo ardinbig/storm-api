@@ -11,7 +11,7 @@ use crate::{
     errors::AppError,
     models::{
         consumption::{Consumption, CreateConsumptionRequest},
-        pagination::{ConsumptionQuery, PAGE_SIZE, PaginatedConsumptionResponse},
+        pagination::{ConsumptionQuery, Page, PaginatedConsumptionResponse},
     },
 };
 
@@ -91,16 +91,15 @@ pub async fn list_paginated(
     pool: &PgPool,
     query: &ConsumptionQuery,
 ) -> Result<PaginatedConsumptionResponse, AppError> {
-    let page = query.page.unwrap_or(1).max(1);
-    let offset = ((page - 1) as i64) * (PAGE_SIZE as i64);
+    let page = Page::clamped(query.page.unwrap_or(1));
 
     // Data query
     let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(CONS_SELECT);
     push_consumption_filters(&mut qb, query);
     qb.push(" ORDER BY c.consumption_date DESC LIMIT ")
-        .push_bind(PAGE_SIZE as i64)
+        .push_bind(Page::LIMIT)
         .push(" OFFSET ")
-        .push_bind(offset);
+        .push_bind(page.offset());
     let data = qb.build_query_as::<Consumption>().fetch_all(pool).await?;
 
     // Count query
@@ -112,7 +111,11 @@ pub async fn list_paginated(
     push_consumption_filters(&mut cqb, query);
     let (total_items,): (i64,) = cqb.build_query_as().fetch_one(pool).await?;
 
-    Ok(PaginatedConsumptionResponse::new(data, page, total_items))
+    Ok(PaginatedConsumptionResponse::new(
+        data,
+        page.number(),
+        total_items,
+    ))
 }
 
 /// Records a new fuel consumption event.

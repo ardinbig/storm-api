@@ -1,4 +1,4 @@
-//! Authentication handlers for system user login, registration, and logout.
+//! Authentication handlers for system user login and logout.
 
 use axum::{Json, extract::Request, extract::State, http::StatusCode, http::header};
 use sqlx::PgPool;
@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::{
     errors::{AppError, ErrorResponse},
-    models::user::{AuthResponse, LoginRequest, RegisterRequest, UserInfo},
+    models::user::{AuthResponse, LoginRequest},
     services::user_service,
     state::app_state::{AuthConfig, RedisPool},
     utils::cache,
@@ -34,36 +34,6 @@ pub async fn login(
     let response =
         user_service::authenticate(&pool, &config, &input.username, &input.password).await?;
     Ok(Json(response))
-}
-
-/// `POST /api/v1/auth/register`
-///
-/// Creates a new system user account. Returns `201 Created` with the
-/// user profile (no password).
-#[utoipa::path(
-    post,
-    path = "/api/v1/auth/register",
-    tag = "Auth",
-    request_body = RegisterRequest,
-    responses(
-        (status = 201, description = "User created", body = UserInfo),
-        (status = 409, description = "Username already taken", body = ErrorResponse),
-    ),
-)]
-pub async fn register(
-    State(pool): State<PgPool>,
-    Json(input): Json<RegisterRequest>,
-) -> Result<(StatusCode, Json<UserInfo>), AppError> {
-    let user = user_service::register(&pool, &input).await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(UserInfo {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            username: user.username,
-        }),
-    ))
 }
 
 /// `POST /api/v1/auth/logout`  (protected route)

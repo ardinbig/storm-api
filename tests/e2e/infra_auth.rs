@@ -26,33 +26,18 @@ async fn e2e_infra_endpoints() {
 
 #[tokio::test]
 #[serial]
-async fn e2e_register_and_login() {
+async fn e2e_public_system_registration_route_is_removed() {
     let app = TestApp::spawn().await;
-
-    let resp = app
+    let response = app
         .post_json(
             "/api/v1/auth/register",
             &json!({
-                "name": "E2E User",
-                "email": "e2e@example.com",
-                "username": "e2euser",
-                "password": "strong.pass"
+                "name": "Legacy signup", "username": "legacy-fixture",
+                "password": "fixture-password", "email": "legacy@example.com"
             }),
         )
         .await;
-    assert_eq!(resp.status(), 201);
-    let body: serde_json::Value = resp.json().await.unwrap();
-    assert_eq!(body["username"], "e2euser");
-
-    let resp = app
-        .post_json(
-            "/api/v1/auth/login",
-            &json!({"username": "e2euser", "password": "strong.pass"}),
-        )
-        .await;
-    assert_eq!(resp.status(), 200);
-    let body: serde_json::Value = resp.json().await.unwrap();
-    assert!(body["token"].is_string());
+    assert_eq!(response.status(), 404);
 }
 
 #[tokio::test]
@@ -77,27 +62,12 @@ async fn e2e_malformed_requests_rejected() {
 
     let resp = app
         .client
-        .post(format!("{}/api/v1/auth/register", app.addr))
-        .header("Content-Type", "application/json")
-        .body("{invalid json")
-        .send()
-        .await
-        .unwrap();
-    assert!(resp.status() == 400 || resp.status() == 422);
-
-    let resp = app
-        .client
         .post(format!("{}/api/v1/auth/login", app.addr))
         .header("Content-Type", "application/json")
         .body("")
         .send()
         .await
         .unwrap();
-    assert!(resp.status() == 400 || resp.status() == 422);
-
-    let resp = app
-        .post_json("/api/v1/auth/register", &json!({"name": "Only Name"}))
-        .await;
     assert!(resp.status() == 400 || resp.status() == 422);
 }
 
@@ -168,7 +138,7 @@ async fn e2e_swagger_documents_live_routes() {
     let response = app.get("/api-doc/openapi.json").await;
     assert_eq!(response.status(), 200);
     let doc: serde_json::Value = response.json().await.unwrap();
-    assert_eq!(doc["info"]["version"], "0.1.6");
+    assert_eq!(doc["info"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(
         doc["components"]["securitySchemes"]["bearer"]["scheme"],
         "bearer"
@@ -192,6 +162,32 @@ async fn e2e_swagger_documents_live_routes() {
     }
 
     let paths = doc["paths"].as_object().unwrap();
+    assert!(!paths.contains_key("/api/v1/auth/register"));
+    let create = &paths["/api/v1/users"]["post"];
+    assert_eq!(create["security"], json!([{"bearer": []}]));
+    assert!(
+        create["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "X-Idempotency-Key"
+                && p["in"] == "header"
+                && p["required"] == true)
+    );
+    assert_eq!(
+        create["requestBody"]["content"]["application/json"]["schema"]["$ref"],
+        "#/components/schemas/ProvisionUserRequest"
+    );
+    assert_eq!(
+        doc["components"]["schemas"]["ProvisionUserRole"]["enum"],
+        json!(["user", "admin"])
+    );
+    for status in ["201", "400", "401", "403", "409", "500"] {
+        assert!(
+            create["responses"].get(status).is_some(),
+            "missing status {status}"
+        );
+    }
     let page = &paths["/api/v1/customers/paginated"]["get"];
     assert_eq!(page["parameters"][0]["name"], "page");
     assert_eq!(page["parameters"][0]["in"], "query");
@@ -230,12 +226,7 @@ async fn e2e_swagger_documents_live_routes() {
             }
             let public = matches!(
                 path.as_str(),
-                "/health"
-                    | "/ready"
-                    | "/metrics"
-                    | "/api/v1/auth/login"
-                    | "/api/v1/auth/register"
-                    | "/api/v1/agents/login"
+                "/health" | "/ready" | "/metrics" | "/api/v1/auth/login" | "/api/v1/agents/login"
             );
             assert_eq!(
                 spec["security"][0].get("bearer").is_some(),

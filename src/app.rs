@@ -34,7 +34,7 @@ use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::{
-    handlers::{agent_handler, auth_handler, transaction_handler},
+    handlers::{agent_handler, auth_handler, transaction_handler, user_handler},
     middleware::{auth, idempotency, request_counter},
     routes,
     state::app_state::AppState,
@@ -69,8 +69,8 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// | `/api/v1/docs` | No | Swagger UI (OpenAPI docs) |
 /// | `/api-doc/openapi.json` | No | OpenAPI JSON spec |
 ///
-/// Protected routes are wrapped with JWT authentication and idempotency
-/// middleware before handler execution.
+/// Protected routes use JWT authentication. Account provisioning owns its
+/// transactional idempotency; other protected routes use Redis middleware.
 ///
 /// Any unmatched path returns **404**.
 pub fn create_app(state: AppState) -> Router {
@@ -78,6 +78,16 @@ pub fn create_app(state: AppState) -> Router {
         .merge(routes::health::routes())
         .merge(public_routes())
         .merge(protected_routes(&state))
+        // Provisioning records the receipt atomically in PostgreSQL instead
+        // of passing through the unrelated Redis replay namespace.
+        .merge(
+            Router::new()
+                .route("/api/v1/users", post(user_handler::provision))
+                .route_layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    auth::auth_middleware,
+                )),
+        )
         .merge(SwaggerUi::new("/api/v1/docs").url("/api-doc/openapi.json", ApiDoc::openapi()))
         .layer(
             ServiceBuilder::new()
