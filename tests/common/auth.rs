@@ -24,3 +24,26 @@ pub async fn register_and_login(pool: &PgPool, config: &AuthConfig) -> String {
         .unwrap()
         .token
 }
+
+/// Seed a system account for route authorization tests and issue its login-role token.
+pub async fn system_actor(pool: &PgPool, role: &str) -> (Uuid, String) {
+    let id = Uuid::new_v4();
+    let username = format!("actor-{id}");
+    sqlx::query(
+        "INSERT INTO users (id, name, username, password, role) VALUES ($1, $2, $2, $3, $4)",
+    )
+    .bind(id)
+    .bind(username)
+    .bind(storm_api::services::auth_service::hash_password("fixture account password").unwrap())
+    .bind(role)
+    .execute(pool)
+    .await
+    .unwrap();
+    let token = storm_api::services::auth_service::create_token(
+        &crate::common::test_config(),
+        &id.to_string(),
+        if role == "user" { "user" } else { "admin" },
+    )
+    .unwrap();
+    (id, token)
+}

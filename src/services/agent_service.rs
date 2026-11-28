@@ -11,21 +11,26 @@ use uuid::Uuid;
 use crate::{
     errors::AppError,
     models::agent::{
-        Agent, AgentAuthResponse, AgentHistoryRow, AgentInfo, AgentLoginRequest,
-        AgentRegisterCustomerRequest, CreateAgentRequest, DEFAULT_NETWORK, HOUSE_ACCOUNT_REF,
-        UpdateAgentPasswordRequest, UpdateAgentRequest,
+        Agent, AgentAuthResponse, AgentDirectory, AgentHistoryRow, AgentInfo, AgentLoginRequest,
+        AgentReadScope, AgentRegisterCustomerRequest, CreateAgentRequest, DEFAULT_NETWORK,
+        HOUSE_ACCOUNT_REF, UpdateAgentPasswordRequest, UpdateAgentRequest,
     },
+    models::user::CurrentUser,
     services::{auth_service, card_service},
     state::app_state::{AuthConfig, RedisPool},
     utils::{cache, client_code, password},
 };
 
 /// Precomputed queries, all fully expanded at compile time, zero runtime allocation.
-const SELECT_ALL: &str = "SELECT id, agent_ref, name, password, balance, currency_code, station_id \
+const SELECT_ALL: &str = "SELECT id, agent_ref, name, balance, currency_code, station_id \
     FROM agent_accounts ORDER BY agent_ref";
 
-const SELECT_BY_ID: &str = "SELECT id, agent_ref, name, password, balance, currency_code, station_id \
-    FROM agent_accounts WHERE id = $1";
+const SELECT_STATION: &str = "SELECT id, agent_ref, name, balance, currency_code, station_id \
+    FROM agent_accounts WHERE station_id = $1 ORDER BY agent_ref";
+
+const SELECT_VISIBLE_BY_ID: &str =
+    "SELECT id, agent_ref, name, balance, currency_code, station_id FROM agent_accounts
+     WHERE id = $1 AND ($2::uuid IS NULL OR station_id = $2) AND ($3::uuid IS NULL OR id = $3)";
 
 const SELECT_BY_REF: &str = "SELECT id, agent_ref, name, password, balance, currency_code, station_id \
     FROM agent_accounts WHERE agent_ref = $1";
@@ -34,7 +39,8 @@ const INSERT_AGENT: &str = "\
     INSERT INTO agent_accounts \
     (id, agent_ref, name, password, balance, currency_code, station_id) \
     VALUES ($1, $2, $3, $4, 0, $5, $6) \
-    RETURNING id, agent_ref, name, password, balance, currency_code, station_id";
+    ON CONFLICT (agent_ref) DO NOTHING \
+    RETURNING id, agent_ref, name, balance, currency_code, station_id";
 
 const UPDATE_AGENT: &str = "\
     UPDATE agent_accounts SET \
@@ -89,17 +95,54 @@ async fn fetch_and_verify(
     Ok(agent)
 }
 
+/// Resolve a signed principal against the system user's persisted role.
+pub(crate) async fn access(pool: &PgPool, actor: &CurrentUser) -> Result<AgentReadScope, AppError> {
+    let id = Uuid::parse_str(&actor.id).map_err(|_| AppError::Forbidden)?;
+    if actor.role == "agent" {
+        return Ok(AgentReadScope::Agent(id));
+    }
+    let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
+    let directory = match (actor.role.as_str(), role.as_deref()) {
+        ("admin", Some("admin" | "superadmin")) => AgentDirectory::Admin,
+        ("user", Some("user")) => AgentDirectory::Station(id),
+        _ => return Err(AppError::Forbidden),
+    };
+    Ok(AgentReadScope::System(directory))
+}
+
+impl AgentReadScope {
+    const fn filters(self) -> (Option<Uuid>, Option<Uuid>) {
+        match self {
+            Self::System(AgentDirectory::Admin) => (None, None),
+            Self::System(AgentDirectory::Station(id)) => (Some(id), None),
+            Self::Agent(id) => (None, Some(id)),
+        }
+    }
+}
+
 /// Returns all agent accounts ordered by `agent_ref`.
 ///
 /// # Errors
 ///
 /// Returns [`AppError::Database`] on query failure.
 pub async fn list(pool: &PgPool) -> Result<Vec<AgentInfo>, AppError> {
-    let agents = sqlx::query_as::<_, Agent>(SELECT_ALL)
-        .fetch_all(pool)
-        .await?;
+    Ok(sqlx::query_as(SELECT_ALL).fetch_all(pool).await?)
+}
 
-    Ok(agents.into_iter().map(AgentInfo::from).collect())
+pub(crate) async fn list_for(
+    pool: &PgPool,
+    scope: AgentDirectory,
+) -> Result<Vec<AgentInfo>, AppError> {
+    match scope {
+        AgentDirectory::Admin => list(pool).await,
+        AgentDirectory::Station(id) => Ok(sqlx::query_as(SELECT_STATION)
+            .bind(id)
+            .fetch_all(pool)
+            .await?),
+    }
 }
 
 /// Retrieves a single agent by primary key.
@@ -109,13 +152,22 @@ pub async fn list(pool: &PgPool) -> Result<Vec<AgentInfo>, AppError> {
 /// - [`AppError::NotFound`] — no agent with this `id`.
 /// - [`AppError::Database`] — query failure.
 pub async fn get_by_id(pool: &PgPool, id: Uuid) -> Result<AgentInfo, AppError> {
-    let agent = sqlx::query_as::<_, Agent>(SELECT_BY_ID)
+    get_visible_by_id(pool, id, AgentReadScope::System(AgentDirectory::Admin)).await
+}
+
+pub(crate) async fn get_visible_by_id(
+    pool: &PgPool,
+    id: Uuid,
+    scope: AgentReadScope,
+) -> Result<AgentInfo, AppError> {
+    let (station_id, agent_id) = scope.filters();
+    sqlx::query_as(SELECT_VISIBLE_BY_ID)
         .bind(id)
+        .bind(station_id)
+        .bind(agent_id)
         .fetch_optional(pool)
         .await?
-        .ok_or_else(|| AppError::NotFound("Agent not found".into()))?;
-
-    Ok(AgentInfo::from(agent))
+        .ok_or_else(|| AppError::NotFound("Agent not found".into()))
 }
 
 /// Creates a new agent account.
@@ -126,24 +178,35 @@ pub async fn get_by_id(pool: &PgPool, id: Uuid) -> Result<AgentInfo, AppError> {
 /// # Errors
 ///
 /// - [`AppError::Internal`] — password hashing failure.
-/// - [`AppError::Database`] — duplicate `agent_ref` or other constraint
-///   violation.
+/// - [`AppError::Conflict`] — the agent reference already exists.
+/// - [`AppError::Database`] — another database error.
 pub async fn create(pool: &PgPool, input: &CreateAgentRequest) -> Result<AgentInfo, AppError> {
+    create_for(pool, input, AgentDirectory::Admin).await
+}
+
+pub(crate) async fn create_for(
+    pool: &PgPool,
+    input: &CreateAgentRequest,
+    scope: AgentDirectory,
+) -> Result<AgentInfo, AppError> {
+    let station_id = match scope {
+        AgentDirectory::Admin => input.station_id,
+        AgentDirectory::Station(id) => Some(id),
+    };
     let hashed = password::hash(&input.password)?;
     let id = Uuid::new_v4();
     let currency = input.currency_code.as_deref().unwrap_or("CDF");
 
-    let agent = sqlx::query_as::<_, Agent>(INSERT_AGENT)
+    sqlx::query_as(INSERT_AGENT)
         .bind(id)
         .bind(&input.agent_ref)
         .bind(&input.name)
         .bind(&hashed)
         .bind(currency)
-        .bind(input.station_id)
-        .fetch_one(pool)
-        .await?;
-
-    Ok(AgentInfo::from(agent))
+        .bind(station_id)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| AppError::Conflict("Agent reference already exists".into()))
 }
 
 /// Partially updates an agent account.
@@ -234,14 +297,32 @@ pub async fn authenticate(
 ///
 /// Returns [`AppError::Database`] on query failure.
 pub async fn history(pool: &PgPool, agent_id: &str) -> Result<Vec<AgentHistoryRow>, AppError> {
+    visible_history(
+        pool,
+        agent_id,
+        AgentReadScope::System(AgentDirectory::Admin),
+    )
+    .await
+}
+
+pub(crate) async fn visible_history(
+    pool: &PgPool,
+    agent_ref: &str,
+    scope: AgentReadScope,
+) -> Result<Vec<AgentHistoryRow>, AppError> {
+    let (station_id, agent_id) = scope.filters();
     Ok(sqlx::query_as::<_, AgentHistoryRow>(
         "SELECT t.id, t.date, t.transaction_type, t.currency_code, t.amount,
                 CONCAT(c.first_name, ' ', c.last_name) AS client
          FROM transactions t
          JOIN customers c ON c.card_id = t.client_account
-         WHERE t.agent_account = $1
+         JOIN agent_accounts a ON a.agent_ref = t.agent_account
+         WHERE a.agent_ref = $1 AND ($2::uuid IS NULL OR a.station_id = $2)
+            AND ($3::uuid IS NULL OR a.id = $3)
          ORDER BY t.date DESC",
     )
+    .bind(agent_ref)
+    .bind(station_id)
     .bind(agent_id)
     .fetch_all(pool)
     .await?)

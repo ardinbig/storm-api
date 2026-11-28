@@ -196,6 +196,22 @@ pub fn parse_idempotency_key(headers: &axum::http::HeaderMap) -> Result<Option<S
     Ok(Some(trimmed.to_owned()))
 }
 
+/// Directory writes use a separate replay namespace after live authorization.
+#[derive(Clone, Copy)]
+pub(crate) enum AgentReplayScope {
+    Admin,
+    Station,
+}
+
+impl AgentReplayScope {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Station => "station",
+        }
+    }
+}
+
 fn scope_key(user_id: &str, idempotency_key: &str) -> String {
     format!("idempotency:user:{user_id}:key:{idempotency_key}")
 }
@@ -323,7 +339,17 @@ pub async fn idempotency_middleware(
         return storage_unavailable_response("redis pool unavailable", path.as_str(), &user_id);
     };
 
-    let scope = scope_key(&user_id, &idempotency_key);
+    let scope = if let Some(authority) = request.extensions().get::<AgentReplayScope>() {
+        let target = request.uri().path();
+        format!(
+            "idempotency:agent-management:v1:{}:{}:{}:{target}:user:{user_id}:key:{idempotency_key}",
+            authority.label(),
+            request.method(),
+            target.len(),
+        )
+    } else {
+        scope_key(&user_id, &idempotency_key)
+    };
     let lock = lock_key(&scope);
     let response_cache = response_key(&scope);
 

@@ -25,7 +25,9 @@
 - Customer profiles with card linkage and category assignment.
 
 ### Agents & Transactions
-- Agent account management with transaction history.
+- Listing agents returns all agents for admins and only owned agents for station users.
+- Use a unique `X-Idempotency-Key` per creation and reuse it only on retries; Redis caches replays temporarily after checking the caller's live role.
+- Agent detail and transaction history are scoped to the station or the agent's own account. Updating or deleting agents is admin-only.
 - Agent-led customer registration with NFC card assignment.
 - Cash withdrawal with PIN verification, commission split, and house account tracking.
 - Configurable commission tier history with L-1 and L-2 MLM bonuses.

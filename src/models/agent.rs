@@ -115,7 +115,7 @@ pub struct AgentAuthResponse {
 }
 
 /// Public-facing agent information (password omitted).
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize, FromRow, ToSchema)]
 pub struct AgentInfo {
     /// Primary key.
     pub id: Uuid,
@@ -146,7 +146,25 @@ impl From<Agent> for AgentInfo {
     }
 }
 
-/// Request body for `POST /api/v1/agents` (admin-only agent creation).
+/// Live system-account authority for listing and creating agents.
+#[derive(Clone, Copy)]
+pub enum AgentDirectory {
+    /// Global directory and optional station assignment.
+    Admin,
+    /// Only this system user's agents may be listed or created.
+    Station(Uuid),
+}
+
+/// Live authority for reading a particular agent or their history.
+#[derive(Clone, Copy)]
+pub enum AgentReadScope {
+    /// A system user acting as an administrator or station.
+    System(AgentDirectory),
+    /// An agent accessing only their own account.
+    Agent(Uuid),
+}
+
+/// Request body for `POST /api/v1/agents`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreateAgentRequest {
     /// Unique agent reference code.
@@ -157,7 +175,7 @@ pub struct CreateAgentRequest {
     pub password: String,
     /// ISO currency code; defaults to `"CDF"` when omitted.
     pub currency_code: Option<String>,
-    /// The station (system user UUID) this agent belongs to.
+    /// Optional assignment for administrators; ignored for station callers.
     pub station_id: Option<Uuid>,
 }
 
