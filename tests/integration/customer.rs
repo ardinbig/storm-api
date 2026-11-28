@@ -380,6 +380,13 @@ async fn paginated_customers_documents_empty_page_and_rejects_invalid_page(pool:
         json!({"data":[],"page":1,"page_size":10,"total_items":0,"total_pages":1,
         "has_next_page":false,"has_prev_page":false,"remaining_items":0})
     );
+    let (status, body) = get_customer_page(&mut app, "?page=4294967295", Some("admin")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"data":[],"page":4294967295u32,"page_size":10,"total_items":0,"total_pages":1,
+        "has_next_page":false,"has_prev_page":true,"remaining_items":0})
+    );
     for query in [
         "?page=0",
         "?page=-1",

@@ -14,7 +14,7 @@ use crate::{
     models::{
         agent::HOUSE_ACCOUNT_REF,
         pagination::{
-            ActivityItem, ActivityQuery, PAGE_SIZE, PaginatedActivityResponse,
+            ActivityItem, ActivityQuery, Page, PaginatedActivityResponse,
             PaginatedTransactionResponse, TransactionQuery,
         },
         transaction::{Transaction, WithdrawalRequest, WithdrawalResponse},
@@ -105,8 +105,7 @@ pub async fn list_paginated(
     pool: &PgPool,
     query: &TransactionQuery,
 ) -> Result<PaginatedTransactionResponse, AppError> {
-    let page = query.page.unwrap_or(1).max(1);
-    let offset = ((page - 1) as i64) * (PAGE_SIZE as i64);
+    let page = Page::clamped(query.page.unwrap_or(1));
 
     // Data query
     let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(
@@ -118,9 +117,9 @@ pub async fn list_paginated(
     );
     push_tx_filters(&mut qb, query);
     qb.push(" ORDER BY t.date DESC LIMIT ")
-        .push_bind(PAGE_SIZE as i64)
+        .push_bind(Page::LIMIT)
         .push(" OFFSET ")
-        .push_bind(offset);
+        .push_bind(page.offset());
     let data = qb.build_query_as::<Transaction>().fetch_all(pool).await?;
 
     // Count query
@@ -132,7 +131,11 @@ pub async fn list_paginated(
     push_tx_filters(&mut cqb, query);
     let (total_items,): (i64,) = cqb.build_query_as().fetch_one(pool).await?;
 
-    Ok(PaginatedTransactionResponse::new(data, page, total_items))
+    Ok(PaginatedTransactionResponse::new(
+        data,
+        page.number(),
+        total_items,
+    ))
 }
 
 // Unified activity feed
@@ -187,16 +190,15 @@ pub async fn list_activity(
     pool: &PgPool,
     query: &ActivityQuery,
 ) -> Result<PaginatedActivityResponse, AppError> {
-    let page = query.page.unwrap_or(1).max(1);
-    let offset = ((page - 1) as i64) * (PAGE_SIZE as i64);
+    let page = Page::clamped(query.page.unwrap_or(1));
 
     // Data query
     let mut qb: QueryBuilder<sqlx::Postgres> = QueryBuilder::new(ACTIVITY_CTE);
     push_activity_filters(&mut qb, query);
     qb.push(" ORDER BY date DESC LIMIT ")
-        .push_bind(PAGE_SIZE as i64)
+        .push_bind(Page::LIMIT)
         .push(" OFFSET ")
-        .push_bind(offset);
+        .push_bind(page.offset());
     let data = qb.build_query_as::<ActivityItem>().fetch_all(pool).await?;
 
     // Count query
@@ -204,7 +206,11 @@ pub async fn list_activity(
     push_activity_filters(&mut cqb, query);
     let (total_items,): (i64,) = cqb.build_query_as().fetch_one(pool).await?;
 
-    Ok(PaginatedActivityResponse::new(data, page, total_items))
+    Ok(PaginatedActivityResponse::new(
+        data,
+        page.number(),
+        total_items,
+    ))
 }
 
 // Pure helpers — extracted for unit-testing without a database

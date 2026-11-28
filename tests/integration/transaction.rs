@@ -479,6 +479,38 @@ async fn list_transactions_empty_returns_paginated_shape(pool: PgPool) {
     assert_eq!(body["remaining_items"], 0);
 }
 
+/// An explicit zero and a maximal page must preserve the public page metadata.
+#[sqlx::test]
+async fn operational_lists_clamp_zero_and_accept_the_max_page(pool: PgPool) {
+    let token = register_and_login(&pool, &test_config()).await;
+    let mut app = create_app(test_state(pool));
+    for path in [
+        "/api/v1/transactions",
+        "/api/v1/activity",
+        "/api/v1/consumptions",
+    ] {
+        for (query, expected, previous) in [("0", 1u32, false), ("4294967295", u32::MAX, true)] {
+            let response = app
+                .call(
+                    Request::builder()
+                        .uri(format!("{path}?page={query}"))
+                        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path} page {query}");
+            assert_eq!(
+                body_to_value(response.into_body()).await,
+                json!({"data":[],"page":expected,"page_size":10,"total_items":0,"total_pages":1,
+                    "has_next_page":false,"has_prev_page":previous,"remaining_items":0}),
+                "{path} page {query}"
+            );
+        }
+    }
+}
+
 /// After a withdrawal the item appears in the paginated list.
 #[sqlx::test]
 async fn list_transactions_after_withdrawal(pool: PgPool) {

@@ -16,7 +16,7 @@ use crate::{
             Customer, CustomerByCardResponse, CustomerListItem, RegisterCustomerRequest,
             UpdateCustomerRequest,
         },
-        pagination::{PAGE_SIZE, PaginatedCustomerResponse},
+        pagination::{Page, PaginatedCustomerResponse},
     },
     utils::client_code,
 };
@@ -46,11 +46,9 @@ pub async fn list_paginated(
     pool: &PgPool,
     page: u32,
 ) -> Result<PaginatedCustomerResponse, AppError> {
-    if page == 0 {
-        return Err(AppError::BadRequest("page must be at least 1".into()));
-    }
-    let limit = i64::from(PAGE_SIZE);
-    let offset = (i64::from(page) - 1) * limit;
+    let page =
+        Page::new(page).ok_or_else(|| AppError::BadRequest("page must be at least 1".into()))?;
+    let offset = page.offset();
     let total = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM customers")
         .fetch_one(pool)
         .await?;
@@ -61,12 +59,12 @@ pub async fn list_paginated(
             "SELECT id, status, client_code, first_name, last_name, phone, card_id
              FROM customers ORDER BY last_name, first_name, id LIMIT $1 OFFSET $2",
         )
-        .bind(limit)
+        .bind(Page::LIMIT)
         .bind(offset)
         .fetch_all(pool)
         .await?
     };
-    Ok(PaginatedCustomerResponse::new(data, page, total))
+    Ok(PaginatedCustomerResponse::new(data, page.number(), total))
 }
 
 /// Retrieves a single customer by primary key.
