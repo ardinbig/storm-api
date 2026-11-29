@@ -1,6 +1,6 @@
 use crate::common::{
     body_to_value, create_test_app, create_test_app_with_token, register_and_login,
-    setup_redis_pool, test_config,
+    setup_redis_pool, system_actor, test_config,
 };
 use axum::{
     body::Body,
@@ -12,7 +12,8 @@ use tower_service::Service;
 
 #[sqlx::test]
 async fn create_and_list_prices(pool: PgPool) {
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     // Create
     let resp = app

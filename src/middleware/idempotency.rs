@@ -212,6 +212,10 @@ impl AgentReplayScope {
     }
 }
 
+/// Selects price-specific replay after current admin authorization.
+#[derive(Clone, Copy)]
+pub(crate) struct PriceCreationReplay;
+
 fn scope_key(user_id: &str, idempotency_key: &str) -> String {
     format!("idempotency:user:{user_id}:key:{idempotency_key}")
 }
@@ -347,6 +351,8 @@ pub async fn idempotency_middleware(
             request.method(),
             target.len(),
         )
+    } else if request.extensions().get::<PriceCreationReplay>().is_some() {
+        format!("idempotency:price-creation:v1:user:{user_id}:key:{idempotency_key}")
     } else {
         scope_key(&user_id, &idempotency_key)
     };

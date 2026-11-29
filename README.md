@@ -34,6 +34,8 @@
 
 ### Fuel & Loyalty
 - Fuel consumption logging with pricing per type.
+- Fuel prices are shared.
+- An optional `X-Idempotency-Key` enables bounded Redis replay for price creation.
 - 2-level MLM bonus via PostgreSQL trigger on consumption.
 
 ### Observability & Operations

@@ -59,15 +59,23 @@ pub async fn get_by_type(
 
 /// `POST /api/v1/prices`
 ///
-/// Creates a new fuel price record. Returns `201 Created`.
+/// Appends a new price record to the shared history. Admins and superadmins
+/// only. The newest record for the fuel key becomes current.
 #[utoipa::path(
     post,
     path = "/api/v1/prices",
     tag = "Prices",
     security(("bearer" = [])),
     request_body = CreatePriceRequest,
+    params(("X-Idempotency-Key" = Option<String>, Header, description = "Optional Redis replay key. Reuse only for the same creation intent.")),
     responses(
-        (status = 201, description = "Price created", body = FuelPrice),
+        (status = 201, description = "Price appended", body = FuelPrice),
+        (status = 400, description = "Invalid fuel type, price, or replay key", body = ErrorResponse),
+        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 403, description = "Current admin or superadmin role required", body = ErrorResponse),
+        (status = 409, description = "Same-key request already processing", body = ErrorResponse),
+        (status = 422, description = "Invalid JSON field types"),
+        (status = 503, description = "Replay storage unavailable", body = ErrorResponse),
     ),
 )]
 pub async fn create_price(

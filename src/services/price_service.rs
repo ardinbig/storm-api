@@ -9,7 +9,10 @@ use uuid::Uuid;
 
 use crate::{
     errors::AppError,
-    models::price::{CreatePriceRequest, FuelPrice},
+    models::{
+        price::{CreatePriceRequest, FuelPrice},
+        user::CurrentUser,
+    },
     state::app_state::RedisPool,
     utils::cache,
 };
@@ -71,17 +74,46 @@ pub async fn get_by_type(
     Ok(price)
 }
 
+/// Requires a signed admin claim backed by a current privileged system role.
+pub(crate) async fn require_admin(pool: &PgPool, actor: &CurrentUser) -> Result<(), AppError> {
+    if actor.role != "admin" {
+        return Err(AppError::Forbidden);
+    }
+    let id = Uuid::parse_str(&actor.id).map_err(|_| AppError::Forbidden)?;
+    let privileged: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = $1 AND role IN ('admin', 'superadmin'))",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+    if !privileged {
+        return Err(AppError::Forbidden);
+    }
+    Ok(())
+}
+
 /// Creates a new fuel price record and invalidates the cached price for
 /// the corresponding consumption type.
 ///
 /// # Errors
 ///
-/// Returns [`AppError::Database`] on constraint violation or query failure.
+/// - [`AppError::BadRequest`] — invalid fuel name or unit price.
+/// - [`AppError::Database`] — constraint violation or query failure.
 pub async fn create(
     pool: &PgPool,
     input: &CreatePriceRequest,
     redis: &RedisPool,
 ) -> Result<FuelPrice, AppError> {
+    if input.consumption_type.trim().is_empty() || input.consumption_type.chars().count() > 255 {
+        return Err(AppError::BadRequest(
+            "Fuel type must be nonblank and at most 255 characters".into(),
+        ));
+    }
+    if !input.price.is_finite() || input.price <= 0.0 {
+        return Err(AppError::BadRequest(
+            "Unit price must be finite and positive".into(),
+        ));
+    }
     let id = Uuid::new_v4();
     let price = sqlx::query_as::<_, FuelPrice>(
         "INSERT INTO prices (id, consumption_type, price) VALUES ($1, $2, $3)

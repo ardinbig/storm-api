@@ -25,8 +25,10 @@ pub struct FuelPrice {
 /// Request body for `POST /api/v1/prices`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreatePriceRequest {
-    /// Fuel type to set the price for.
+    /// Nonblank, case-sensitive fuel key. Existing keys are not normalized.
+    #[schema(min_length = 1, max_length = 255)]
     pub consumption_type: String,
-    /// New unit price per liter.
+    /// New unit price per liter. Must be finite and greater than zero.
+    #[schema(exclusive_minimum = 0)]
     pub price: f64,
 }

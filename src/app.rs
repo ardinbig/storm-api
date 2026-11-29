@@ -83,6 +83,7 @@ pub fn create_app(state: AppState) -> Router {
         .merge(
             Router::new()
                 .nest("/api/v1/agents", routes::agents::routes(&state))
+                .nest("/api/v1/prices", routes::prices::routes(&state))
                 .route_layer(middleware::from_fn_with_state(
                     state.clone(),
                     auth::auth_middleware,
@@ -134,7 +135,6 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
         .nest("/api/v1/users", routes::users::routes())
         .nest("/api/v1/categories", routes::categories::routes())
         .nest("/api/v1/cards", routes::cards::routes())
-        .nest("/api/v1/prices", routes::prices::routes())
         .nest("/api/v1/customers", routes::customers::routes())
         .nest("/api/v1/consumptions", routes::consumptions::routes())
         .nest("/api/v1/transactions", routes::transactions::routes())
