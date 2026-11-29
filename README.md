@@ -34,7 +34,7 @@
 
 ### Fuel & Loyalty
 - Fuel consumption logging with pricing per type.
-- Fuel prices are shared.
+- Fuel prices are shared. All fuel-price and consumption `price` fields are CDF per liter.
 - An optional `X-Idempotency-Key` enables bounded Redis replay for price creation.
 - 2-level MLM bonus via PostgreSQL trigger on consumption.
 

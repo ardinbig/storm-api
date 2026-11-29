@@ -7,7 +7,7 @@ use crate::{
     handlers::{
         agent_handler, auth_handler, card_handler, category_handler, commission_handler,
         commission_tier_handler, consumption_handler, customer_handler, health_handler,
-        price_handler, transaction_handler, user_handler,
+        price_handler, station_rate_handler, transaction_handler, user_handler,
     },
     models::{
         agent::{
@@ -30,6 +30,7 @@ use crate::{
             TransactionQuery,
         },
         price::{CreatePriceRequest, FuelPrice},
+        station_rate::{SetStationRateRequest, StationRate},
         transaction::{Transaction, WithdrawalRequest, WithdrawalResponse},
         user::{
             AuthResponse, LoginRequest, MeResponse, ProvisionUserRequest, ProvisionUserRole,
@@ -107,6 +108,9 @@ use crate::{
         price_handler::list_prices,
         price_handler::get_by_type,
         price_handler::create_price,
+        // Station display rate
+        station_rate_handler::get,
+        station_rate_handler::set,
     ),
     components(
         schemas(
@@ -125,6 +129,7 @@ use crate::{
             Commission, CreateCommissionRequest,
             CommissionTier, CreateCommissionTierRequest,
             FuelPrice, CreatePriceRequest,
+            StationRate, SetStationRateRequest,
             health_handler::MetricsResponse,
             ActivityItem, ActivityQuery, TransactionQuery, ConsumptionQuery,
             PaginatedTransactionResponse, PaginatedConsumptionResponse, PaginatedActivityResponse,
@@ -144,6 +149,7 @@ use crate::{
         (name = "Commissions", description = "Withdrawal commission rates"),
         (name = "Commission Tiers", description = "MLM loyalty bonus tiers"),
         (name = "Prices", description = "Fuel pricing"),
+        (name = "Stations", description = "Station exchange rates for display"),
     ),
     modifiers(&SecurityAddon),
 )]

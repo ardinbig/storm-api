@@ -12,5 +12,6 @@ pub mod consumption;
 pub mod customer;
 pub mod pagination;
 pub mod price;
+pub mod station_rate;
 pub mod transaction;
 pub mod user;

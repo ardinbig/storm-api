@@ -68,6 +68,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// | `/api/v1/commissions` | **Yes** | [`routes::commissions`] |
 /// | `/api/v1/commission-tiers` | **Yes** | [`routes::commission_tiers`] |
 /// | `/api/v1/prices` | **Yes** | [`routes::prices`] |
+/// | `/api/v1/stations` | **Yes** | [`routes::stations`] |
 /// | `/api/v1/docs` | No | Swagger UI (OpenAPI docs) |
 /// | `/api-doc/openapi.json` | No | OpenAPI JSON spec |
 ///
@@ -84,6 +85,7 @@ pub fn create_app(state: AppState) -> Router {
             Router::new()
                 .nest("/api/v1/agents", routes::agents::routes(&state))
                 .nest("/api/v1/prices", routes::prices::routes(&state))
+                .nest("/api/v1/stations", routes::stations::routes())
                 .route_layer(middleware::from_fn_with_state(
                     state.clone(),
                     auth::auth_middleware,
