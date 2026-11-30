@@ -18,7 +18,7 @@ pub struct Consumption {
     pub consumption_type: String,
     /// Quantity dispensed (liters).
     pub quantity: f64,
-    /// Unit price at the time of dispensing.
+    /// Unit price in CDF per liter at the time of dispensing.
     pub price: f64,
     /// Username of the station operator who processed the dispensing.
     pub username: String,
@@ -39,7 +39,7 @@ pub struct CreateConsumptionRequest {
     pub consumption_type: String,
     /// Quantity dispensed (liters).
     pub quantity: f64,
-    /// Unit price.
+    /// Unit price in CDF per liter.
     pub price: f64,
     /// Operator username.
     pub username: String,

@@ -1,6 +1,6 @@
 use crate::common::{
     body_to_value, create_test_app, create_test_app_with_token, seed_agent,
-    seed_agent_with_station, seed_card, seed_house_account,
+    seed_agent_with_station, seed_card, seed_customer, seed_house_account, system_actor,
 };
 use axum::{
     Router,
@@ -165,7 +165,8 @@ async fn agent_login_no_password_in_db(pool: PgPool) {
 
 #[sqlx::test]
 async fn list_create_get_delete_agent(pool: PgPool) {
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     // List (house account is seeded at startup)
     let (status, body) = auth_get(&mut app, "/api/v1/agents", &token).await;
@@ -229,7 +230,8 @@ async fn get_agent_not_found(pool: PgPool) {
 
 #[sqlx::test]
 async fn delete_agent_not_found(pool: PgPool) {
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     let (status, _) = auth_delete(
         &mut app,
@@ -251,7 +253,8 @@ async fn cannot_delete_house_account(pool: PgPool) {
         .await
         .unwrap();
 
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     let (status, _) = auth_delete(&mut app, &format!("/api/v1/agents/{}", row.0), &token).await;
 
@@ -263,7 +266,8 @@ async fn cannot_delete_house_account(pool: PgPool) {
 
 #[sqlx::test]
 async fn update_agent_partial_fields(pool: PgPool) {
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     let (status, agent) = auth_post(
         &mut app,
@@ -296,7 +300,8 @@ async fn update_agent_partial_fields(pool: PgPool) {
 
 #[sqlx::test]
 async fn update_agent_not_found(pool: PgPool) {
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     let (status, _) = auth_patch(
         &mut app,
@@ -467,7 +472,8 @@ async fn create_agent_with_station_id(pool: PgPool) {
     .await
     .unwrap();
 
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     let (status, body) = auth_post(
         &mut app,
@@ -488,7 +494,8 @@ async fn create_agent_with_station_id(pool: PgPool) {
 
 #[sqlx::test]
 async fn create_agent_without_station_id_has_null_station(pool: PgPool) {
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     let (status, body) = auth_post(
         &mut app,
@@ -516,7 +523,8 @@ async fn update_agent_assigns_station(pool: PgPool) {
     .await
     .unwrap();
 
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     let (_, agent) = auth_post(
         &mut app,
@@ -549,7 +557,8 @@ async fn get_agent_exposes_station_id(pool: PgPool) {
 
     seed_agent_with_station(&pool, "AG-GET-STA", "Get Station", "pass", 0.0, user.id).await;
 
-    let (mut app, token) = create_test_app_with_token(pool.clone()).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool.clone());
 
     let row: (Uuid,) =
         sqlx::query_as("SELECT id FROM agent_accounts WHERE agent_ref = 'AG-GET-STA'")
@@ -579,7 +588,8 @@ async fn list_agents_includes_station_id_field(pool: PgPool) {
 
     seed_agent_with_station(&pool, "AG-LIST-STA", "Listed Agent", "pass", 0.0, user.id).await;
 
-    let (mut app, token) = create_test_app_with_token(pool).await;
+    let (_, token) = system_actor(&pool, "admin").await;
+    let mut app = create_test_app(pool);
 
     let (status, body) = auth_get(&mut app, "/api/v1/agents", &token).await;
 
@@ -629,4 +639,188 @@ async fn deleting_station_user_clears_agent_station_id(pool: PgPool) {
             .unwrap();
 
     assert!(station_id.is_none());
+}
+
+#[sqlx::test]
+async fn station_agent_directory_assigns_own_station_and_filters_refresh(pool: PgPool) {
+    let (station, token) = system_actor(&pool, "user").await;
+    let (other, other_token) = system_actor(&pool, "user").await;
+    seed_agent_with_station(
+        &pool,
+        "AGENT-OTHER",
+        "Other Agent",
+        "fixture pass",
+        0.0,
+        other,
+    )
+    .await;
+    let mut app = create_test_app(pool.clone());
+    let path = "/api/v1/agents";
+
+    let (status, receipt) = auth_post(
+        &mut app, path,
+        json!({"agent_ref":"AGENT-OWN", "name":"Own Agent", "password":"fixture pass", "currency_code":"USD"}),
+        &token,
+    ).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(receipt["station_id"], station.to_string());
+    assert_eq!(receipt["name"], "Own Agent");
+    assert_eq!(receipt["currency_code"], "USD");
+    assert_eq!(receipt["balance"].as_f64(), Some(0.0));
+    assert!(receipt.get("password").is_none());
+
+    let (status, agents) = auth_get(&mut app, path, &token).await;
+    assert_eq!((status, agents), (StatusCode::OK, json!([receipt])));
+    let (status, agents) = auth_get(&mut app, path, &other_token).await;
+    assert_eq!(status, StatusCode::OK);
+    let agents = agents.as_array().unwrap();
+    assert_eq!(agents.len(), 1);
+    assert_eq!(agents[0]["agent_ref"], "AGENT-OTHER");
+    let owner: Uuid =
+        sqlx::query_scalar("SELECT station_id FROM agent_accounts WHERE agent_ref = 'AGENT-OWN'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(owner, station);
+    let (status, _) = public_post(
+        &mut app,
+        "/api/v1/agents/login",
+        json!({"username":"AGENT-OWN", "password":"fixture pass"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn station_agent_directory_is_empty_for_new_station(pool: PgPool) {
+    let (_, token) = system_actor(&pool, "user").await;
+    let mut app = create_test_app(pool);
+    let (status, body) = auth_get(&mut app, "/api/v1/agents", &token).await;
+    assert_eq!((status, body), (StatusCode::OK, json!([])));
+}
+
+#[sqlx::test]
+async fn station_agent_directory_keeps_detail_and_mutation_roles_separate(pool: PgPool) {
+    let (station, token) = system_actor(&pool, "user").await;
+    let (_, other_token) = system_actor(&pool, "user").await;
+    seed_agent_with_station(
+        &pool,
+        "AGENT-OWN",
+        "Own Agent",
+        "fixture pass",
+        0.0,
+        station,
+    )
+    .await;
+    let agent: Uuid =
+        sqlx::query_scalar("SELECT id FROM agent_accounts WHERE agent_ref = 'AGENT-OWN'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let agent_token = storm_api::services::auth_service::create_token(
+        &crate::common::test_config(),
+        &agent.to_string(),
+        "agent",
+    )
+    .unwrap();
+    seed_card(&pool, "HISTORY-FIXTURE").await;
+    seed_customer(&pool, "HISTORY-CLIENT", "Fixture", "HISTORY-FIXTURE").await;
+    let transaction = Uuid::new_v4();
+    sqlx::query("INSERT INTO transactions (id, client_account, agent_account, amount) VALUES ($1, 'HISTORY-FIXTURE', 'AGENT-OWN', 12)")
+        .bind(transaction).execute(&pool).await.unwrap();
+    let mut app = create_test_app(pool);
+    let detail = format!("/api/v1/agents/{agent}");
+    let history = "/api/v1/agents/AGENT-OWN/history";
+
+    for allowed in [&token, &agent_token] {
+        assert_eq!(auth_get(&mut app, &detail, allowed).await.0, StatusCode::OK);
+        let (status, rows) = auth_get(&mut app, history, allowed).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert_eq!(rows[0]["id"], transaction.to_string());
+    }
+    assert_eq!(
+        auth_get(&mut app, &detail, &other_token).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        auth_get(&mut app, history, &other_token).await,
+        (StatusCode::OK, json!([]))
+    );
+    assert_eq!(
+        auth_get(&mut app, "/api/v1/agents", &agent_token).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        auth_post(
+            &mut app,
+            "/api/v1/agents",
+            json!({"agent_ref":"AGENT-NEW", "password":"fixture pass"}),
+            &agent_token
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    for denied in [&token, &agent_token] {
+        assert_eq!(
+            auth_patch(&mut app, &detail, json!({"name":"New name"}), denied)
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            auth_delete(&mut app, &detail, denied).await.0,
+            StatusCode::FORBIDDEN
+        );
+    }
+}
+
+#[sqlx::test]
+async fn trusted_agent_service_helpers_preserve_the_admin_contract(pool: PgPool) {
+    use storm_api::{models::agent::CreateAgentRequest, services::agent_service};
+
+    let created = agent_service::create(
+        &pool,
+        &CreateAgentRequest {
+            agent_ref: "SERVICE-AGENT".into(),
+            name: None,
+            password: "fixture pass".into(),
+            currency_code: None,
+            station_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let detail = agent_service::get_by_id(&pool, created.id).await.unwrap();
+    assert_eq!(detail.agent_ref, "SERVICE-AGENT");
+    assert_eq!(detail.currency_code, "CDF");
+    assert!(detail.station_id.is_none());
+    assert!(
+        agent_service::history(&pool, "SERVICE-AGENT")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[sqlx::test]
+async fn station_agent_directory_requires_a_valid_system_identity(pool: PgPool) {
+    let mut app = create_test_app(pool);
+    let path = "/api/v1/agents";
+    let response = app
+        .call(Request::builder().uri(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let token = storm_api::services::auth_service::create_token(
+        &crate::common::test_config(),
+        "invalid-subject",
+        "user",
+    )
+    .unwrap();
+    assert_eq!(
+        auth_get(&mut app, path, &token).await.0,
+        StatusCode::FORBIDDEN
+    );
 }

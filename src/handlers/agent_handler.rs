@@ -2,7 +2,7 @@
 //! registration, and password update.
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, State},
     http::StatusCode,
 };
@@ -13,9 +13,9 @@ use uuid::Uuid;
 use crate::{
     errors::{AppError, ErrorResponse},
     models::agent::{
-        AgentAuthResponse, AgentHistoryRow, AgentInfo, AgentLoginRequest,
-        AgentRegisterCustomerRequest, CreateAgentRequest, UpdateAgentPasswordRequest,
-        UpdateAgentRequest,
+        AgentAuthResponse, AgentDirectory, AgentHistoryRow, AgentInfo, AgentLoginRequest,
+        AgentReadScope, AgentRegisterCustomerRequest, CreateAgentRequest,
+        UpdateAgentPasswordRequest, UpdateAgentRequest,
     },
     services::agent_service,
     state::app_state::{AuthConfig, RedisPool},
@@ -23,7 +23,7 @@ use crate::{
 
 /// `GET /api/v1/agents`
 ///
-/// Lists all agent accounts.
+/// Lists all agents for admins and only the caller's agents for a station.
 #[utoipa::path(
     get,
     path = "/api/v1/agents",
@@ -31,17 +31,21 @@ use crate::{
     security(("bearer" = [])),
     responses(
         (status = 200, description = "List of agents", body = Vec<AgentInfo>),
-        (status = 401, description = "Unauthorized", body = ErrorResponse),
+        (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Active administrative or station account required", body = ErrorResponse),
     ),
 )]
-pub async fn list_agents(State(pool): State<PgPool>) -> Result<Json<Vec<AgentInfo>>, AppError> {
-    let agents = agent_service::list(&pool).await?;
+pub async fn list_agents(
+    State(pool): State<PgPool>,
+    Extension(scope): Extension<AgentDirectory>,
+) -> Result<Json<Vec<AgentInfo>>, AppError> {
+    let agents = agent_service::list_for(&pool, scope).await?;
     Ok(Json(agents))
 }
 
 /// `GET /api/v1/agents/{id}`
 ///
-/// Retrieves a single agent by UUID.
+/// Retrieves a visible agent by UUID. Stations may only see their own agents; agents may read themselves.
 #[utoipa::path(
     get,
     path = "/api/v1/agents/{id}",
@@ -52,42 +56,54 @@ pub async fn list_agents(State(pool): State<PgPool>) -> Result<Json<Vec<AgentInf
     ),
     responses(
         (status = 200, description = "Agent found", body = AgentInfo),
-        (status = 404, description = "Agent not found", body = ErrorResponse),
+        (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Inactive system account or role no longer matches", body = ErrorResponse),
+        (status = 404, description = "Agent not found or not visible to the caller", body = ErrorResponse),
     ),
 )]
 pub async fn get_agent(
     State(pool): State<PgPool>,
     Path(id): Path<Uuid>,
+    Extension(scope): Extension<AgentReadScope>,
 ) -> Result<Json<AgentInfo>, AppError> {
-    let agent = agent_service::get_by_id(&pool, id).await?;
+    let agent = agent_service::get_visible_by_id(&pool, id, scope).await?;
     Ok(Json(agent))
 }
 
 /// `POST /api/v1/agents`
 ///
-/// Creates a new agent account. Returns `201 Created`.
+/// Creates an agent account and returns `201 Created`.
+///
+/// Station callers always create agents for their own station; `station_id`
+/// is only honored for admins. Reuse an idempotency key only for the same request.
 #[utoipa::path(
     post,
     path = "/api/v1/agents",
     tag = "Agents",
     security(("bearer" = [])),
     request_body = CreateAgentRequest,
+    params(("X-Idempotency-Key" = Option<String>, Header, description = "Optional Redis replay key. Reuse only for the same request.")),
     responses(
         (status = 201, description = "Agent created", body = AgentInfo),
-        (status = 409, description = "Agent ref already exists", body = ErrorResponse),
+        (status = 400, description = "Invalid replay key", body = ErrorResponse),
+        (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Active administrative or station account required", body = ErrorResponse),
+        (status = 409, description = "Agent ref already exists or request is processing", body = ErrorResponse),
+        (status = 500, description = "Database or replay storage unavailable", body = ErrorResponse),
     ),
 )]
 pub async fn create_agent(
     State(pool): State<PgPool>,
+    Extension(scope): Extension<AgentDirectory>,
     Json(input): Json<CreateAgentRequest>,
 ) -> Result<(StatusCode, Json<AgentInfo>), AppError> {
-    let agent = agent_service::create(&pool, &input).await?;
+    let agent = agent_service::create_for(&pool, &input, scope).await?;
     Ok((StatusCode::CREATED, Json(agent)))
 }
 
 /// `PATCH /api/v1/agents/{id}`
 ///
-/// Partially updates an agent account.
+/// Partially updates an agent account (admin only).
 #[utoipa::path(
     patch,
     path = "/api/v1/agents/{id}",
@@ -99,6 +115,7 @@ pub async fn create_agent(
     request_body = UpdateAgentRequest,
     responses(
         (status = 200, description = "Agent updated", body = AgentInfo),
+        (status = 403, description = "Active administrator required", body = ErrorResponse),
         (status = 404, description = "Agent not found", body = ErrorResponse),
     ),
 )]
@@ -113,7 +130,7 @@ pub async fn update_agent(
 
 /// `DELETE /api/v1/agents/{id}`
 ///
-/// Deletes an agent account. Returns `204 No Content`.
+/// Deletes an agent account (admin only). Returns `204 No Content`.
 #[utoipa::path(
     delete,
     path = "/api/v1/agents/{id}",
@@ -124,6 +141,7 @@ pub async fn update_agent(
     ),
     responses(
         (status = 204, description = "Agent deleted"),
+        (status = 403, description = "Active administrator required", body = ErrorResponse),
         (status = 400, description = "Cannot delete house account", body = ErrorResponse),
         (status = 404, description = "Agent not found", body = ErrorResponse),
     ),
@@ -161,7 +179,7 @@ pub async fn login(
 
 /// `GET /api/v1/agents/{agent_id}/history`
 ///
-/// Returns the transaction history for a given agent.
+/// Returns transaction history for a visible agent. Out-of-scope references have no visible history.
 #[utoipa::path(
     get,
     path = "/api/v1/agents/{agent_id}/history",
@@ -171,14 +189,17 @@ pub async fn login(
         ("agent_id" = String, Path, description = "Agent reference code (not a UUID)"),
     ),
     responses(
-        (status = 200, description = "Agent transaction history", body = Vec<AgentHistoryRow>),
+        (status = 200, description = "Visible agent transaction history", body = Vec<AgentHistoryRow>),
+        (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Inactive system account or role no longer matches", body = ErrorResponse),
     ),
 )]
 pub async fn history(
     State(pool): State<PgPool>,
     Path(agent_id): Path<String>,
+    Extension(scope): Extension<AgentReadScope>,
 ) -> Result<Json<Vec<AgentHistoryRow>>, AppError> {
-    let rows = agent_service::history(&pool, &agent_id).await?;
+    let rows = agent_service::visible_history(&pool, &agent_id, scope).await?;
     Ok(Json(rows))
 }
 

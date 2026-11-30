@@ -16,7 +16,7 @@ pub struct FuelPrice {
     pub id: Uuid,
     /// Fuel type (e.g. `"diesel"`, `"essence"`).
     pub consumption_type: String,
-    /// Unit price per liter.
+    /// Unit price in CDF per liter.
     pub price: f64,
     /// Timestamp of when this price took effect.
     pub price_date: chrono::DateTime<chrono::Utc>,
@@ -25,8 +25,10 @@ pub struct FuelPrice {
 /// Request body for `POST /api/v1/prices`.
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct CreatePriceRequest {
-    /// Fuel type to set the price for.
+    /// Nonblank, case-sensitive fuel key. Existing keys are not normalized.
+    #[schema(min_length = 1, max_length = 255)]
     pub consumption_type: String,
-    /// New unit price per liter.
+    /// New unit price in CDF per liter. Must be finite and greater than zero.
+    #[schema(exclusive_minimum = 0)]
     pub price: f64,
 }

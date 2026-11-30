@@ -14,7 +14,9 @@
 //! 5. **CORS** — permissive cross-origin policy.
 //! 6. **Auth** (protected routes only) — validates the `Authorization: Bearer`
 //!    header and injects the authenticated user into request extensions.
-//! 7. **Idempotency** (protected mutating routes only) — coordinates
+//! 7. **Agent authorization** (agent directory and management only) — checks
+//!    live role and applies station or agent scope before replay.
+//! 8. **Idempotency** (protected mutating routes only) — coordinates
 //!    idempotency keys via Redis and replays successful cached responses.
 
 mod open_api;
@@ -66,6 +68,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// | `/api/v1/commissions` | **Yes** | [`routes::commissions`] |
 /// | `/api/v1/commission-tiers` | **Yes** | [`routes::commission_tiers`] |
 /// | `/api/v1/prices` | **Yes** | [`routes::prices`] |
+/// | `/api/v1/stations` | **Yes** | [`routes::stations`] |
 /// | `/api/v1/docs` | No | Swagger UI (OpenAPI docs) |
 /// | `/api-doc/openapi.json` | No | OpenAPI JSON spec |
 ///
@@ -78,6 +81,16 @@ pub fn create_app(state: AppState) -> Router {
         .merge(routes::health::routes())
         .merge(public_routes())
         .merge(protected_routes(&state))
+        .merge(
+            Router::new()
+                .nest("/api/v1/agents", routes::agents::routes(&state))
+                .nest("/api/v1/prices", routes::prices::routes(&state))
+                .nest("/api/v1/stations", routes::stations::routes())
+                .route_layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    auth::auth_middleware,
+                )),
+        )
         // Provisioning records the receipt atomically in PostgreSQL instead
         // of passing through the unrelated Redis replay namespace.
         .merge(
@@ -124,8 +137,6 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
         .nest("/api/v1/users", routes::users::routes())
         .nest("/api/v1/categories", routes::categories::routes())
         .nest("/api/v1/cards", routes::cards::routes())
-        .nest("/api/v1/prices", routes::prices::routes())
-        .nest("/api/v1/agents", routes::agents::routes())
         .nest("/api/v1/customers", routes::customers::routes())
         .nest("/api/v1/consumptions", routes::consumptions::routes())
         .nest("/api/v1/transactions", routes::transactions::routes())

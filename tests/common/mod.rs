@@ -13,7 +13,7 @@ mod test_app;
 mod testcontainers;
 
 pub use app::{create_test_app, create_test_app_with_token};
-pub use auth::register_and_login;
+pub use auth::{register_and_login, system_actor};
 pub use body::{body_to_string, body_to_value};
 pub use idempotency::{assert_canonical_idempotency_log_layout, fallback_marker};
 pub use redis::{setup_redis_pool, test_state_with_redis};

@@ -188,6 +188,37 @@ async fn e2e_swagger_documents_live_routes() {
             "missing status {status}"
         );
     }
+    let directory = &paths["/api/v1/agents"];
+    for method in ["get", "post"] {
+        assert_eq!(directory[method]["security"], json!([{"bearer": []}]));
+        assert!(directory[method]["responses"]["403"].is_object());
+    }
+    assert!(
+        directory["get"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("caller's agents")
+    );
+    let create_agent = &directory["post"];
+    assert!(
+        create_agent["description"]
+            .as_str()
+            .unwrap()
+            .contains("own station")
+    );
+    assert!(create_agent["parameters"].as_array().unwrap().iter().any(
+        |parameter| parameter["name"] == "X-Idempotency-Key"
+            && parameter["in"] == "header"
+            && parameter["required"] != true
+    ));
+    let request_schema =
+        &create_agent["requestBody"]["content"]["application/json"]["schema"]["$ref"];
+    assert_eq!(request_schema, "#/components/schemas/CreateAgentRequest");
+    assert!(
+        doc["components"]["schemas"]["AgentInfo"]["properties"]
+            .get("password")
+            .is_none()
+    );
     let page = &paths["/api/v1/customers/paginated"]["get"];
     assert_eq!(page["parameters"][0]["name"], "page");
     assert_eq!(page["parameters"][0]["in"], "query");

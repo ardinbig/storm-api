@@ -1,4 +1,6 @@
-use crate::common::{self, TestApp};
+use crate::common::{self, TestApp, system_actor};
+use reqwest::StatusCode;
+use serde_json::Value;
 use serde_json::json;
 use serial_test::serial;
 use uuid::Uuid;
@@ -71,7 +73,7 @@ async fn e2e_customer_crud() {
 #[serial]
 async fn e2e_agent_crud_and_login() {
     let app = TestApp::spawn().await;
-    let token = app.token().await;
+    let (_, token) = system_actor(&app.pool, "admin").await;
 
     let resp = app
         .post_json_auth(
@@ -220,5 +222,100 @@ async fn e2e_duplicate_agent_ref_returns_error() {
     assert_eq!(resp.status(), 201);
 
     let resp = app.post_json_auth("/api/v1/agents", &body, &token).await;
-    assert!(resp.status() == 409 || resp.status() == 500);
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+#[serial]
+async fn station_agent_replay_preserves_the_original_receipt() {
+    let app = TestApp::spawn().await;
+    let (station, token) = system_actor(&app.pool, "user").await;
+    let (other, other_token) = system_actor(&app.pool, "user").await;
+    let url = format!("{}/api/v1/agents", app.addr);
+    let key = "station-agent-creation";
+    let body = json!({"agent_ref":"REPLAY-OWN", "password":"fixture pass", "station_id": other});
+    let send = || {
+        app.client
+            .post(&url)
+            .bearer_auth(&token)
+            .header("X-Idempotency-Key", key)
+            .json(&body)
+            .send()
+    };
+    let first = send().await.unwrap();
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first = first.json::<Value>().await.unwrap();
+    assert_eq!(first["station_id"], station.to_string());
+    let second = send().await.unwrap();
+    assert_eq!(second.status(), StatusCode::CREATED);
+    assert_eq!(second.json::<Value>().await.unwrap(), first);
+    let another = app
+        .client
+        .post(&url)
+        .bearer_auth(&other_token)
+        .header("X-Idempotency-Key", key)
+        .json(&json!({"agent_ref":"REPLAY-OTHER", "password":"fixture pass"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(another.status(), StatusCode::CREATED);
+    assert_eq!(
+        another.json::<Value>().await.unwrap()["station_id"],
+        other.to_string()
+    );
+    let created: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM agent_accounts WHERE station_id = $1")
+            .bind(station)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    assert_eq!(created, 1);
+    sqlx::query("DELETE FROM users WHERE id = $1")
+        .bind(station)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(send().await.unwrap().status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+#[serial]
+async fn station_agent_replay_does_not_cross_management_operations() {
+    let app = TestApp::spawn().await;
+    let (admin, token) = system_actor(&app.pool, "admin").await;
+    let url = format!("{}/api/v1/agents", app.addr);
+    let key = "directory-admin-operations";
+    let post = || {
+        app.client
+            .post(&url)
+            .bearer_auth(&token)
+            .header("X-Idempotency-Key", key)
+            .json(&json!({"agent_ref":"REPLAY-ADMIN", "password":"fixture pass"}))
+            .send()
+    };
+    let created = post().await.unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = created.json::<Value>().await.unwrap();
+    let path = format!("{url}/{}", created["id"].as_str().unwrap());
+    let update = || {
+        app.client
+            .patch(&path)
+            .bearer_auth(&token)
+            .header("X-Idempotency-Key", key)
+            .json(&json!({"name":"Updated agent"}))
+            .send()
+    };
+    let patched = update().await.unwrap();
+    assert_eq!(patched.status(), StatusCode::OK);
+    assert_eq!(
+        patched.json::<Value>().await.unwrap()["name"],
+        "Updated agent"
+    );
+    sqlx::query("UPDATE users SET role = 'user' WHERE id = $1")
+        .bind(admin)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(update().await.unwrap().status(), StatusCode::FORBIDDEN);
+    assert_eq!(post().await.unwrap().status(), StatusCode::FORBIDDEN);
 }
