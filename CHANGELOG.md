@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/ardinbig/storm-api/compare/v0.2.0...v0.3.0) - 2026-11-30
+
+### Added
+
+- support station specific USD display rates
+- restrict fuel price management to admins
+- support station-scoped agent management
+
 ## [0.2.0](https://github.com/ardinbig/storm-api/compare/v0.1.5...v0.2.0) - 2026-11-28
 
 ### Added
