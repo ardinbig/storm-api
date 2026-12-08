@@ -10,6 +10,7 @@ mod cards_categories;
 mod customers_agents;
 mod infra_auth;
 mod pilot;
+mod pilot_operability;
 mod pilot_operations;
 mod pilot_storage;
 mod pricing;

@@ -124,10 +124,10 @@ fn pilot_routes(state: &AppState) -> Router<AppState> {
         .merge(crate::pilot::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
-            auth::auth_middleware,
+            crate::pilot::session::authenticate,
         ))
         .route("/health", get(health_handler::health))
-        .route("/ready", get(health_handler::ready))
+        .route("/ready", get(crate::pilot::readiness::ready))
         .merge(public_routes())
 }
 

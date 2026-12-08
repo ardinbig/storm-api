@@ -1,8 +1,10 @@
 //! Pilot-only fuel operation API. No legacy money handler is mounted here.
 
+pub(crate) mod readiness;
 mod reconciliation;
 mod records;
 mod scope;
+pub(crate) mod session;
 
 use axum::{
     Extension, Json, Router,
@@ -16,7 +18,7 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{errors::AppError, models::user::CurrentUser, state::app_state::AppState};
+use crate::{models::user::CurrentUser, state::app_state::AppState};
 use records::{CloseReceipt, FuelReceipt, OpenReceipt, PriceQuote, SaleInput};
 
 type Result<T> = std::result::Result<T, PilotError>;
@@ -36,7 +38,20 @@ impl IntoResponse for PilotError {
     fn into_response(self) -> Response {
         match self {
             Self::Problem(status, code) => (status, Json(json!({"code": code}))).into_response(),
-            Self::Database(error) => AppError::from(error).into_response(),
+            Self::Database(error) => {
+                let database_code = error
+                    .as_database_error()
+                    .and_then(sqlx::error::DatabaseError::code);
+                tracing::error!(
+                    code = database_code.as_deref(),
+                    "pilot database request failed"
+                );
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"code":"PILOT_STORAGE_ERROR"})),
+                )
+                    .into_response()
+            }
         }
     }
 }
@@ -63,6 +78,7 @@ struct EmptyObject {}
 
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/auth/logout", post(session::logout))
         .route("/api/v1/station-shifts", post(open_shift))
         .route("/api/v1/station-shifts/{id}/close", post(close_shift))
         .route("/api/v1/fuel-sales", post(record_sale))

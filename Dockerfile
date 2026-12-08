@@ -29,7 +29,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build --release --locked && rm -rf src
 
-# Build the real application
+# Build the real application and embed the exact schema in the readiness probe.
+COPY build.rs ./
+COPY migrations ./migrations
 COPY src ./src
 # Touch main.rs so cargo detects source change
 RUN touch src/main.rs
