@@ -15,3 +15,4 @@ pub mod price;
 pub mod station_rate;
 pub mod transaction;
 pub mod user;
+pub mod fuel_amount;
