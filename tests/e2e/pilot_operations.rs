@@ -146,6 +146,54 @@ async fn enrolled_station_records_and_recovers_one_receipt_without_wallet_effect
         conflict.json::<Value>().await.unwrap()["code"],
         "IDEMPOTENCY_CONFLICT"
     );
+    let summary = format!("{shifts}/{shift_id}/summary");
+    assert_eq!(
+        app.get_auth(&summary, &other_manager).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let found = app.get_auth(&summary, &manager).await;
+    assert_eq!(found.status(), StatusCode::OK);
+    let report: Value = found.json().await.unwrap();
+    assert_eq!(
+        report["products"],
+        json!([{"product_code":"diesel","quantity_liters":"17.425","total_cdf":"50533","sales":1}])
+    );
+    assert_eq!(report["total_cdf"], "50533");
+    let sale = receipt["id"].as_str().unwrap();
+    let void = format!("{sales}/{sale}/void");
+    let void_key = Uuid::new_v4();
+    let reason = json!({"reason":"duplicate paper ticket"});
+    assert_eq!(
+        write(&app, &void, &token, void_key, &reason).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        write(&app, &void, &other_manager, void_key, &reason)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let response = write(&app, &void, &manager, void_key, &reason).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let adjustment: Value = response.json().await.unwrap();
+    assert_eq!(adjustment["sale_id"], sale);
+    assert_eq!(
+        write(&app, &void, &manager, void_key, &reason)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        adjustment
+    );
+    assert_eq!(
+        write(&app, &void, &manager, Uuid::new_v4(), &reason)
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    let report: Value = app.get_auth(&summary, &manager).await.json().await.unwrap();
+    assert_eq!(report["total_cdf"], "0");
+    assert_eq!(report["voided_sales"], 1);
     price(&app.pool, 3_000_000_000).await;
     let stale = write(&app, sales, &token, Uuid::new_v4(), &body).await;
     assert_eq!(stale.status(), StatusCode::CONFLICT);
@@ -178,6 +226,9 @@ async fn enrolled_station_records_and_recovers_one_receipt_without_wallet_effect
             .unwrap(),
         receipt
     );
+    let report: Value = app.get_auth(&summary, &manager).await.json().await.unwrap();
+    assert_eq!(report["closed"], true);
+    assert_eq!(report["voided_sales"], 1);
     let recover = format!("{sales}/operations/{key}");
     assert_eq!(
         app.get_auth(&recover, &other).await.status(),

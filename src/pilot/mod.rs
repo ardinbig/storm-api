@@ -1,5 +1,6 @@
 //! Pilot-only fuel operation API. No legacy money handler is mounted here.
 
+mod reconciliation;
 mod records;
 mod scope;
 
@@ -67,6 +68,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/v1/fuel-sales", post(record_sale))
         .route("/api/v1/fuel-sales/{id}", get(get_sale))
         .route("/api/v1/fuel-sales/catalog", get(catalog))
+        .route("/api/v1/station-shifts/{id}/summary", get(shift_summary))
+        .route("/api/v1/fuel-sales/{id}/void", post(void_sale))
         .route("/api/v1/fuel-sales/operations/{key}", get(recover_sale))
 }
 
@@ -129,4 +132,31 @@ async fn catalog(
     Extension(user): Extension<CurrentUser>,
 ) -> Result<Json<Vec<PriceQuote>>> {
     Ok(Json(records::catalog(&pool, &user).await?))
+}
+
+async fn shift_summary(
+    State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<reconciliation::ShiftSummary>> {
+    Ok(Json(reconciliation::summary(&pool, &user, id).await?))
+}
+
+async fn void_sale(
+    State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(input): Json<reconciliation::VoidSale>,
+) -> Result<(StatusCode, Json<reconciliation::VoidReceipt>)> {
+    let (created, row) =
+        reconciliation::void(&pool, &user, id, operation_key(&headers)?, input).await?;
+    Ok((
+        if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::OK
+        },
+        Json(row),
+    ))
 }
