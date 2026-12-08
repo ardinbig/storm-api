@@ -1,5 +1,6 @@
 //! Pilot-only fuel operation API. No legacy money handler is mounted here.
 
+pub(crate) mod contract;
 pub(crate) mod readiness;
 mod reconciliation;
 mod records;
@@ -85,6 +86,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/v1/fuel-sales/{id}", get(get_sale))
         .route("/api/v1/fuel-sales/catalog", get(catalog))
         .route("/api/v1/station-shifts/{id}/summary", get(shift_summary))
+        .route("/api/v1/station-shifts/{id}/reconcile", post(compare_shift))
         .route("/api/v1/fuel-sales/{id}/void", post(void_sale))
         .route("/api/v1/fuel-sales/operations/{key}", get(recover_sale))
 }
@@ -174,5 +176,16 @@ async fn void_sale(
             StatusCode::OK
         },
         Json(row),
+    ))
+}
+
+async fn compare_shift(
+    State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+    Json(input): Json<reconciliation::StationTotals>,
+) -> Result<Json<reconciliation::Comparison>> {
+    Ok(Json(
+        reconciliation::compare(&pool, &user, id, input).await?,
     ))
 }

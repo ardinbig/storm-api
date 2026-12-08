@@ -9,15 +9,18 @@ and database URL through deployment settings; the binary never seeds the house
 or default administrator for the pilot. Keep the database and the signing key
 separate from legacy environments. Never send key/connection values in logs.
 
-Current allowlist: `GET /health`, `GET /ready`, system and agent login, and
-JWT-protected `GET /api/v1/users/me`. The latter reports token identity only,
-not live station membership or write authority. Logout, registration, balance,
-metrics, legacy Swagger and all fuel/financial writes are intentionally absent
-in this foundation. Do not launch it for station operators. Durable revocation,
-active station checks, readiness/schema validation and a write-pause control
-must be established before the first pilot fuel operation is made reachable.
+The pilot allowlist includes liveness/readiness, system and agent login, scoped
+identity and logout, the exact CDF catalog, station shifts, fuel receipts and
+recovery, supervisor corrections, and read-only reconciliation. The precise
+contract is `/api/v1/pilot/openapi.json`. The legacy Swagger, wallet, balance,
+commission, reward, and external settlement routes are not mounted. Legacy
+registration is not part of the pilot: provision only through the reviewed
+station enrollment process. The migration leaves new pilot writes paused.
 
-Future approval boundaries: named station manager opens/closes shifts and
+See [the operations runbook](pilot-runbook.md) for permission, migration, and
+field procedures.
+
+Pilot operating boundaries: named station manager opens/closes shifts and
 reviews corrections; active assigned agents record fuel. The station's payment
 system and paper-ticket fallback remain external. No settlement status is
 inferred from an operator-entered reference and no legacy monetary endpoint is

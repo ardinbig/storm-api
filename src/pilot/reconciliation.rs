@@ -173,3 +173,112 @@ pub(super) async fn void(
     tx.commit().await?;
     Ok((true, row))
 }
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StationTotals {
+    source_reference: String,
+    total_cdf: String,
+    products: Vec<ReportedProduct>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ReportedProduct {
+    product_code: String,
+    quantity_liters: String,
+    total_cdf: String,
+}
+
+#[derive(Serialize)]
+pub(super) struct Comparison {
+    matches: bool,
+    recorded: ShiftSummary,
+    station_totals: StationTotals,
+}
+
+fn canonical(raw: &str, scale: usize) -> Option<String> {
+    let (whole, fraction) = match raw.split_once('.') {
+        Some(parts) if scale > 0 && !parts.1.is_empty() => parts,
+        Some(_) => return None,
+        None => (raw, ""),
+    };
+    if whole.is_empty()
+        || whole.len() > 39
+        || fraction.len() > scale
+        || !whole
+            .bytes()
+            .chain(fraction.bytes())
+            .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let int = whole.trim_start_matches('0');
+    let int = if int.is_empty() { "0" } else { int };
+    if scale == 0 {
+        Some(int.to_owned())
+    } else {
+        Some(format!("{int}.{fraction:0<scale$}"))
+    }
+}
+
+pub(super) async fn compare(
+    pool: &PgPool,
+    user: &CurrentUser,
+    shift: Uuid,
+    mut external: StationTotals,
+) -> Result<Comparison> {
+    use std::collections::BTreeMap;
+    let invalid = || problem(StatusCode::BAD_REQUEST, "INVALID_STATION_TOTALS");
+    if external.source_reference.is_empty()
+        || external.source_reference.trim() != external.source_reference
+        || external.source_reference.chars().count() > 120
+        || external.source_reference.chars().any(char::is_control)
+        || external.products.len() > 256
+    {
+        return Err(invalid());
+    }
+    let recorded = summary(pool, user, shift).await?;
+    external.total_cdf = canonical(&external.total_cdf, 0).ok_or_else(invalid)?;
+    let mut expected = BTreeMap::new();
+    for product in &mut external.products {
+        if product.product_code.is_empty()
+            || product.product_code.len() > 64
+            || !product
+                .product_code
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+        {
+            return Err(invalid());
+        }
+        product.quantity_liters = canonical(&product.quantity_liters, 3).ok_or_else(invalid)?;
+        product.total_cdf = canonical(&product.total_cdf, 0).ok_or_else(invalid)?;
+        if expected
+            .insert(
+                product.product_code.as_str(),
+                (product.quantity_liters.as_str(), product.total_cdf.as_str()),
+            )
+            .is_some()
+        {
+            return Err(invalid());
+        }
+    }
+    expected.retain(|_, values| *values != ("0.000", "0"));
+    let actual = recorded
+        .products
+        .iter()
+        .filter(|p| p.quantity_liters != "0.000" || p.total_cdf != "0")
+        .map(|p| {
+            (
+                p.product_code.as_str(),
+                (p.quantity_liters.as_str(), p.total_cdf.as_str()),
+            )
+        })
+        .collect::<BTreeMap<_, _>>();
+    let matches = external.total_cdf == recorded.total_cdf && expected == actual;
+    Ok(Comparison {
+        matches,
+        recorded,
+        station_totals: external,
+    })
+}

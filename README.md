@@ -246,5 +246,6 @@ Graceful shutdown listens for `SIGTERM` / `Ctrl+C`, flips the readiness flag to 
 ### Deployment mode
 
 Set `STORM_API_MODE=legacy` explicitly for existing development/demo workflows.
-The separate `pilot` profile is a restricted backend foundation, not a live release.
-See [Pilot policy](docs/pilot-policy.md) for the route allowlist and safety boundaries.
+The separate `pilot` profile records fuel and reconciles shifts without moving money.
+See [Pilot policy](docs/pilot-policy.md) and the [runbook](docs/pilot-runbook.md).
+The pilot contract is `/api/v1/pilot/openapi.json`; hosted deployment requires separate approval.

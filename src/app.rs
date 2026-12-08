@@ -128,6 +128,10 @@ fn pilot_routes(state: &AppState) -> Router<AppState> {
         ))
         .route("/health", get(health_handler::health))
         .route("/ready", get(crate::pilot::readiness::ready))
+        .route(
+            "/api/v1/pilot/openapi.json",
+            get(crate::pilot::contract::document),
+        )
         .merge(public_routes())
 }
 

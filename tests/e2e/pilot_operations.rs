@@ -159,6 +159,42 @@ async fn enrolled_station_records_and_recovers_one_receipt_without_wallet_effect
         json!([{"product_code":"diesel","quantity_liters":"17.425","total_cdf":"50533","sales":1}])
     );
     assert_eq!(report["total_cdf"], "50533");
+    let compare = format!("{shifts}/{shift_id}/reconcile");
+    let mut independent = json!({"source_reference":"paper-shift-001","total_cdf":"50532","products":[{"product_code":"diesel","quantity_liters":"17.425","total_cdf":"50532"}]});
+    let comparison = write(&app, &compare, &manager, Uuid::new_v4(), &independent).await;
+    assert_eq!(comparison.status(), StatusCode::OK);
+    let mismatch: Value = comparison.json().await.unwrap();
+    assert_eq!(mismatch["matches"], false);
+    assert_eq!(mismatch["recorded"]["total_cdf"], "50533");
+    independent["total_cdf"] = json!("50533");
+    independent["products"][0]["total_cdf"] = json!("50533");
+    assert_eq!(
+        write(&app, &compare, &manager, Uuid::new_v4(), &independent)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap()["matches"],
+        true
+    );
+    assert_eq!(
+        write(&app, &compare, &other_manager, Uuid::new_v4(), &independent)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let spec: Value = app
+        .get("/api/v1/pilot/openapi.json")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(spec["info"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        spec["paths"]["/api/v1/fuel-sales"]["post"]["parameters"][0]["name"],
+        "Idempotency-Key"
+    );
+    assert!(spec["paths"]["/api/v1/transactions/withdrawal"].is_null());
+
     let sale = receipt["id"].as_str().unwrap();
     let void = format!("{sales}/{sale}/void");
     let void_key = Uuid::new_v4();

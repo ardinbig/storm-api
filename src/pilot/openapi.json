@@ -1,0 +1,1389 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Storm fuel pilot API",
+    "version": "",
+    "description": "Option A: fuel records and reconciliation only. External settlement, no wallet writes. Fuel is rounded once, half-up, to whole CDF."
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Process liveness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "summary": "Exact migration and database readiness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          },
+          "503": {
+            "description": "Database unavailable or schema does not match"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "summary": "Sign in as a system user",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemLogin"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or operation identity"
+          },
+          "422": {
+            "description": "JSON request does not match its schema"
+          },
+          "401": {
+            "description": "Invalid credentials"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/login": {
+      "post": {
+        "summary": "Sign in as an agent",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentLogin"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or operation identity"
+          },
+          "422": {
+            "description": "JSON request does not match its schema"
+          },
+          "401": {
+            "description": "Invalid credentials"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credentials"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "summary": "Persistently revoke the current session",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/me": {
+      "get": {
+        "summary": "Read the session identity; not a proof of live station membership",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Identity"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/station-shifts": {
+      "post": {
+        "summary": "Open a shift at the manager’s own station",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftOpened"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Operation recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftOpened"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SHIFT_OPEN_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or operation identity"
+          },
+          "422": {
+            "description": "JSON request does not match its schema"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Keep unchanged across retries of the same operation."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenShift"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/station-shifts/{id}/close": {
+      "post": {
+        "summary": "Close the shift; repeated requests return the original close receipt",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftClosed"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          },
+          "400": {
+            "description": "Invalid input or operation identity"
+          },
+          "422": {
+            "description": "JSON request does not match its schema"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenShift"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/station-shifts/{id}/summary": {
+      "get": {
+        "summary": "Read closed or open shift totals by product",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/station-shifts/{id}/reconcile": {
+      "post": {
+        "summary": "Compare independent station totals; does not post or verify a payment",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comparison"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          },
+          "400": {
+            "description": "Invalid input or operation identity"
+          },
+          "422": {
+            "description": "JSON request does not match its schema"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StationTotals"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fuel-sales/catalog": {
+      "get": {
+        "summary": "Read the current exact-CDF catalog",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PriceQuote"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fuel-sales": {
+      "post": {
+        "summary": "Record a fill using the current catalog quote; matching replays return the original receipt",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Operation recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          },
+          "409": {
+            "description": "PRICE_CHANGED, SHIFT_CLOSED or IDEMPOTENCY_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or operation identity"
+          },
+          "422": {
+            "description": "JSON request does not match its schema"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Keep unchanged across retries of the same operation."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaleInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/fuel-sales/{id}": {
+      "get": {
+        "summary": "Look up a receipt in the caller’s station scope",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fuel-sales/operations/{key}": {
+      "get": {
+        "summary": "Recover the same committed sale after a lost response",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FuelReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          }
+        },
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/fuel-sales/{id}/void": {
+      "post": {
+        "summary": "Append a supervisor correction while a shift is open; no external refund",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidReceipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Operation recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoidReceipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Actor not permitted for the pilot scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Pilot writes paused or dependency unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          },
+          "409": {
+            "description": "SALE_ALREADY_VOIDED, SHIFT_CLOSED or IDEMPOTENCY_CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input or operation identity"
+          },
+          "422": {
+            "description": "JSON request does not match its schema"
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Keep unchanged across retries of the same operation."
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoidInput"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "EmergencyProblem": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "Credentials": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "SystemLogin": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "user": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "token",
+          "user"
+        ],
+        "additionalProperties": false
+      },
+      "AgentLogin": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "token",
+          "agent"
+        ],
+        "additionalProperties": false
+      },
+      "Identity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "OpenShift": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "ShiftOpened": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "station_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "opened_at"
+        ],
+        "additionalProperties": false
+      },
+      "ShiftClosed": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "station_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "closed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "closed_by": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "closed_at",
+          "closed_by"
+        ],
+        "additionalProperties": false
+      },
+      "SaleInput": {
+        "type": "object",
+        "properties": {
+          "shift_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "quantity_liters": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]{1,3})?$"
+          },
+          "price_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "external_reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120
+          }
+        },
+        "required": [
+          "shift_id",
+          "product_code",
+          "quantity_liters",
+          "price_version_id"
+        ],
+        "additionalProperties": false
+      },
+      "FuelReceipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "station_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "product_code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "price_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "unit_price_cdf": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+          },
+          "shift_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operator_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "quantity_liters": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]{1,3})?$"
+          },
+          "total_cdf": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "external_reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 120
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "station_id",
+          "product_code",
+          "price_version_id",
+          "unit_price_cdf",
+          "shift_id",
+          "operator_id",
+          "operation_id",
+          "quantity_liters",
+          "total_cdf",
+          "external_reference",
+          "recorded_at"
+        ],
+        "additionalProperties": false
+      },
+      "PriceQuote": {
+        "type": "object",
+        "properties": {
+          "product_code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+          },
+          "price_version_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "unit_price_cdf": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
+          }
+        },
+        "required": [
+          "product_code",
+          "price_version_id",
+          "unit_price_cdf"
+        ],
+        "additionalProperties": false
+      },
+      "VoidInput": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "VoidReceipt": {
+        "type": "object",
+        "properties": {
+          "sale_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "manager_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "operation_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "sale_id",
+          "manager_id",
+          "operation_id",
+          "reason",
+          "recorded_at"
+        ],
+        "additionalProperties": false
+      },
+      "ShiftSummary": {
+        "type": "object",
+        "properties": {
+          "shift_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "station_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "total_cdf": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "voided_sales": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "product_code": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                },
+                "quantity_liters": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]{1,3})?$"
+                },
+                "total_cdf": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                },
+                "sales": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "product_code",
+                "quantity_liters",
+                "total_cdf",
+                "sales"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "shift_id",
+          "station_id",
+          "closed",
+          "total_cdf",
+          "voided_sales",
+          "products"
+        ],
+        "additionalProperties": false
+      },
+      "StationTotals": {
+        "type": "object",
+        "properties": {
+          "source_reference": {
+            "type": "string"
+          },
+          "total_cdf": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "product_code": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                },
+                "quantity_liters": {
+                  "type": "string",
+                  "pattern": "^[0-9]+(\\.[0-9]{1,3})?$"
+                },
+                "total_cdf": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                }
+              },
+              "required": [
+                "product_code",
+                "quantity_liters",
+                "total_cdf"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "source_reference",
+          "total_cdf",
+          "products"
+        ],
+        "additionalProperties": false
+      },
+      "Comparison": {
+        "type": "object",
+        "properties": {
+          "matches": {
+            "type": "boolean"
+          },
+          "recorded": {
+            "$ref": "#/components/schemas/ShiftSummary"
+          },
+          "station_totals": {
+            "$ref": "#/components/schemas/StationTotals"
+          }
+        },
+        "required": [
+          "matches",
+          "recorded",
+          "station_totals"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
