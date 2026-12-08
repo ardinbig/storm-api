@@ -54,6 +54,7 @@ pub mod errors;
 pub mod handlers;
 pub mod middleware;
 pub mod models;
+mod pilot;
 pub mod routes;
 pub mod services;
 pub mod state;

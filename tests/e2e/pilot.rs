@@ -23,8 +23,6 @@ async fn pilot_mounts_only_the_bootstrap_allowlist() {
         "/api/v1/cards",
         "/api/v1/customers",
         "/api/v1/prices",
-        "/api/v1/fuel-sales",
-        "/api/v1/station-shifts",
     ] {
         assert_eq!(
             app.post_json_auth(route, &json!({}), &token).await.status(),

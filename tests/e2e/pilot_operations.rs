@@ -1,0 +1,218 @@
+use crate::common::{TestApp, test_config};
+use reqwest::StatusCode;
+use serde_json::{Value, json};
+use serial_test::serial;
+use sqlx::PgPool;
+use storm_api::{
+    app::{DeploymentMode, create_app_for_mode},
+    services::auth_service::create_token,
+};
+use uuid::Uuid;
+
+async fn station(pool: &PgPool, username: &str) -> (Uuid, String) {
+    let id: Uuid = sqlx::query_scalar("INSERT INTO users (id, name, username, password) VALUES (gen_random_uuid(), $1, $1, 'fixture') RETURNING id").bind(username).fetch_one(pool).await.unwrap();
+    (
+        id,
+        create_token(&test_config(), &id.to_string(), "user").unwrap(),
+    )
+}
+async fn agent(pool: &PgPool, station: Uuid, agent_ref: &str) -> (Uuid, String) {
+    let id: Uuid = sqlx::query_scalar("INSERT INTO agent_accounts (id, agent_ref, password, station_id, balance) VALUES (gen_random_uuid(), $1, 'fixture', $2, 250) RETURNING id").bind(agent_ref).bind(station).fetch_one(pool).await.unwrap();
+    (
+        id,
+        create_token(&test_config(), &id.to_string(), "agent").unwrap(),
+    )
+}
+async fn price(pool: &PgPool, micros: i64) -> Uuid {
+    let id: Uuid = sqlx::query_scalar("INSERT INTO pilot_fuel_prices (product_code, unit_price_micro_cdf) VALUES ('diesel',$1) RETURNING id").bind(micros).fetch_one(pool).await.unwrap();
+    sqlx::query("UPDATE pilot_fuel_products SET active_price_id = $1 WHERE code = 'diesel'")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+async fn write(
+    app: &TestApp,
+    path: &str,
+    token: &str,
+    key: Uuid,
+    body: &Value,
+) -> reqwest::Response {
+    app.client
+        .post(format!("{}{path}", app.addr))
+        .bearer_auth(token)
+        .header("Idempotency-Key", key.to_string())
+        .json(body)
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn enrolled_station_records_and_recovers_one_receipt_without_wallet_effect() {
+    let app = TestApp::spawn_with(|mut state| {
+        state.redis = None;
+        create_app_for_mode(state, DeploymentMode::Pilot)
+    })
+    .await;
+    let (station_a, manager) = station(&app.pool, "pilot-a").await;
+    let (station_b, other_manager) = station(&app.pool, "pilot-b").await;
+    let (agent_id, token) = agent(&app.pool, station_a, "pilot-agent").await;
+    let (_, other) = agent(&app.pool, station_b, "other-agent").await;
+    let shifts = "/api/v1/station-shifts";
+    let sales = "/api/v1/fuel-sales";
+    let shift_key = Uuid::new_v4();
+    assert_eq!(
+        write(&app, shifts, &manager, shift_key, &json!({}))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("INSERT INTO pilot_stations (station_id) VALUES ($1),($2)")
+        .bind(station_a)
+        .bind(station_b)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        write(&app, shifts, &manager, shift_key, &json!({}))
+            .await
+            .status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    sqlx::query("UPDATE pilot_controls SET writes_paused = false")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        write(&app, shifts, &token, shift_key, &json!({}))
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let opened = write(&app, shifts, &manager, shift_key, &json!({})).await;
+    assert_eq!(opened.status(), StatusCode::CREATED);
+    let shift: Value = opened.json().await.unwrap();
+    let shift_id = shift["id"].as_str().unwrap();
+    assert_eq!(shift["station_id"], json!(station_a));
+    assert_eq!(
+        write(&app, shifts, &manager, shift_key, &json!({}))
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        shift
+    );
+    assert_eq!(
+        write(&app, shifts, &manager, Uuid::new_v4(), &json!({}))
+            .await
+            .status(),
+        StatusCode::CONFLICT
+    );
+    sqlx::query("INSERT INTO pilot_fuel_products (code) VALUES ('diesel')")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let old_price = price(&app.pool, 2_900_000_000).await;
+    let catalog: Value = app
+        .get_auth("/api/v1/fuel-sales/catalog", &token)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(catalog[0]["price_version_id"], json!(old_price));
+    let body = json!({"shift_id": shift_id, "product_code":"diesel", "quantity_liters":"17.425", "price_version_id":old_price});
+    let key = Uuid::new_v4();
+    assert_eq!(
+        write(&app, sales, &other, key, &body).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let (a, b) = tokio::join!(
+        write(&app, sales, &token, key, &body),
+        write(&app, sales, &token, key, &body)
+    );
+    assert!(a.status().is_success() && b.status().is_success());
+    let receipt = a.json::<Value>().await.unwrap();
+    assert_eq!(receipt, b.json::<Value>().await.unwrap());
+    assert_eq!(receipt["total_cdf"], json!("50533"));
+    assert_eq!(receipt["station_id"], json!(station_a));
+    let mut changed = body.clone();
+    changed["quantity_liters"] = json!("18.000");
+    let conflict = write(&app, sales, &token, key, &changed).await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap()["code"],
+        "IDEMPOTENCY_CONFLICT"
+    );
+    price(&app.pool, 3_000_000_000).await;
+    let stale = write(&app, sales, &token, Uuid::new_v4(), &body).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        stale.json::<Value>().await.unwrap()["code"],
+        "PRICE_CHANGED"
+    );
+    let close = format!("{shifts}/{shift_id}/close");
+    assert_eq!(
+        write(&app, &close, &other_manager, Uuid::new_v4(), &json!({}))
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        write(&app, &close, &manager, Uuid::new_v4(), &json!({}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    sqlx::query("UPDATE pilot_controls SET writes_paused = true")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        write(&app, sales, &token, key, &body)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        receipt
+    );
+    let recover = format!("{sales}/operations/{key}");
+    assert_eq!(
+        app.get_auth(&recover, &other).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get_auth(&recover, &token)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        receipt
+    );
+    sqlx::query("UPDATE agent_accounts SET station_id = NULL WHERE id = $1")
+        .bind(agent_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.get_auth(&recover, &token).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM fuel_sales")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, f64>("SELECT balance FROM agent_accounts WHERE id = $1")
+            .bind(agent_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap(),
+        250.0
+    );
+}

@@ -121,6 +121,7 @@ fn pilot_routes(state: &AppState) -> Router<AppState> {
     use crate::handlers::health_handler;
     Router::new()
         .route("/api/v1/users/me", get(user_handler::me))
+        .merge(crate::pilot::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::auth_middleware,
