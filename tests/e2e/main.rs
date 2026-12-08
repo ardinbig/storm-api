@@ -13,3 +13,5 @@ mod pricing;
 mod station_rates;
 mod transactions;
 mod user_provisioning;
+
+mod pilot;

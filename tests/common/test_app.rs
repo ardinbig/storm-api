@@ -18,6 +18,12 @@ impl TestApp {
     /// the Axum server on an OS-assigned port, and return the ready-to-use
     /// context.
     pub async fn spawn() -> Self {
+        Self::spawn_with(storm_api::app::create_app).await
+    }
+
+    pub async fn spawn_with(
+        build: impl FnOnce(storm_api::state::app_state::AppState) -> axum::Router,
+    ) -> Self {
         use std::sync::{
             Arc,
             atomic::{AtomicBool, AtomicU64},
@@ -71,7 +77,7 @@ impl TestApp {
             request_count: Arc::new(AtomicU64::new(0)),
         };
 
-        let app = storm_api::app::create_app(state);
+        let app = build(state);
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
