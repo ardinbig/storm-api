@@ -303,3 +303,172 @@ async fn enrolled_station_records_and_recovers_one_receipt_without_wallet_effect
         250.0
     );
 }
+
+/// Wait for PostgreSQL, not a timer guess, to observe the HTTP transaction
+/// blocked by the fixture's uncommitted administrative change.
+async fn wait_for_pilot_lock(pool: &PgPool, blocker: i32) {
+    tokio::time::timeout(std::time::Duration::from_secs(8), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(blocker)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if blocked { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("the fuel write must wait for the authoritative row lock");
+}
+
+#[tokio::test]
+#[serial]
+async fn concurrent_shift_open_close_and_transfer_preserve_posted_station() {
+    let app = TestApp::spawn_with(|mut state| {
+        state.redis = None;
+        create_app_for_mode(state, DeploymentMode::Pilot)
+    })
+    .await;
+    let (station_a, manager_a) = station(&app.pool, "race-station-a").await;
+    let (station_b, manager_b) = station(&app.pool, "race-station-b").await;
+    let (agent_id, operator) = agent(&app.pool, station_a, "race-agent").await;
+    sqlx::query("INSERT INTO pilot_stations (station_id) VALUES ($1),($2)")
+        .bind(station_a)
+        .bind(station_b)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("UPDATE pilot_controls SET writes_paused=false; INSERT INTO pilot_fuel_products(code) VALUES ('diesel')")
+        .execute(&app.pool).await.unwrap();
+    let price = price(&app.pool, 2_900_000_000).await;
+    let shifts = "/api/v1/station-shifts";
+    let sales = "/api/v1/fuel-sales";
+    let empty = json!({});
+    let (one, two) = tokio::join!(
+        write(&app, shifts, &manager_a, Uuid::new_v4(), &empty),
+        write(&app, shifts, &manager_a, Uuid::new_v4(), &empty),
+    );
+    let (created, refused) = if one.status() == StatusCode::CREATED {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let first: Value = created.json().await.unwrap();
+    let shift_a: Uuid = first["id"].as_str().unwrap().parse().unwrap();
+    let body_a = json!({"shift_id":shift_a,"product_code":"diesel","quantity_liters":"17.425","price_version_id":price});
+    let accepted_key = Uuid::new_v4();
+    let accepted = write(&app, sales, &operator, accepted_key, &body_a).await;
+    assert_eq!(accepted.status(), StatusCode::CREATED);
+    let accepted: Value = accepted.json().await.unwrap();
+    let closed_shift = format!("{shifts}/{shift_a}/close");
+    // Simulate the close winning the row lock, before its result is visible.
+    let mut tx = app.pool.begin().await.unwrap();
+    let tx_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE station_shifts SET closed_at=clock_timestamp(), closed_by=$2 WHERE id=$1")
+        .bind(shift_a)
+        .bind(station_a)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (blocked_sale, ()) = tokio::join!(
+        write(&app, sales, &operator, Uuid::new_v4(), &body_a),
+        async {
+            wait_for_pilot_lock(&app.pool, tx_pid).await;
+            tx.commit().await.unwrap();
+        }
+    );
+    assert_eq!(blocked_sale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        blocked_sale.json::<Value>().await.unwrap()["code"],
+        "SHIFT_CLOSED"
+    );
+    assert_eq!(
+        write(&app, &closed_shift, &manager_a, Uuid::new_v4(), &empty)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let next: Value = write(&app, shifts, &manager_a, Uuid::new_v4(), &empty)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let second: Value = write(&app, shifts, &manager_b, Uuid::new_v4(), &empty)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let attempted = json!({"shift_id":next["id"],"product_code":"diesel","quantity_liters":"17.425","price_version_id":price});
+    // The same token remains authenticated, but must re-resolve its live station.
+    let mut tx = app.pool.begin().await.unwrap();
+    let tx_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE agent_accounts SET station_id=$2 WHERE id=$1")
+        .bind(agent_id)
+        .bind(station_b)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let (blocked_sale, ()) = tokio::join!(
+        write(&app, sales, &operator, Uuid::new_v4(), &attempted),
+        async {
+            wait_for_pilot_lock(&app.pool, tx_pid).await;
+            tx.commit().await.unwrap();
+        }
+    );
+    // A live membership join rechecked after a concurrent transfer can deny
+    // scope itself, or resolve the new station and deny the old shift. Both
+    // must leave the old shift untouched; the stable outcomes are below.
+    assert!(matches!(
+        blocked_sale.status(),
+        StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
+    ));
+    let path = format!("{sales}/{}", accepted["id"].as_str().unwrap());
+    assert_eq!(
+        app.get_auth(&path, &operator).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get_auth(&path, &manager_a)
+            .await
+            .json::<Value>()
+            .await
+            .unwrap(),
+        accepted
+    );
+    assert_eq!(
+        app.get_auth(&path, &manager_b).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    let new_intent = json!({"shift_id":second["id"],"product_code":"diesel","quantity_liters":"17.425","price_version_id":price});
+    assert_eq!(
+        write(&app, sales, &operator, accepted_key, &new_intent)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    let new_sale = write(&app, sales, &operator, Uuid::new_v4(), &new_intent).await;
+    assert_eq!(new_sale.status(), StatusCode::CREATED);
+    assert_eq!(
+        new_sale.json::<Value>().await.unwrap()["station_id"],
+        json!(station_b)
+    );
+    let rows: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT station_id,total_cdf FROM fuel_sales WHERE operator_id=$1 ORDER BY recorded_at",
+    )
+    .bind(agent_id)
+    .fetch_all(&app.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows, vec![(station_a, 50_533), (station_b, 50_533)]);
+}
