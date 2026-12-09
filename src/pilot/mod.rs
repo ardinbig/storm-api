@@ -43,10 +43,8 @@ impl IntoResponse for PilotError {
                 let database_code = error
                     .as_database_error()
                     .and_then(sqlx::error::DatabaseError::code);
-                tracing::error!(
-                    code = database_code.as_deref(),
-                    "pilot database request failed"
-                );
+                let code = database_code.as_deref();
+                tracing::error!(code, "pilot database request failed");
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Json(json!({"code":"PILOT_STORAGE_ERROR"})),
@@ -210,22 +208,12 @@ mod tests {
 
     #[test]
     fn database_errors_are_logged_without_the_raw_reason() {
-        #[derive(Clone)]
-        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-        impl std::io::Write for Capture {
-            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().write(bytes)
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
-        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let writer = Capture(output.clone());
+        // Use a real writer and read after dropping the subscriber/write end.
+        let (mut output, writer) = std::io::pipe().unwrap();
         let subscriber = tracing_subscriber::fmt()
             .without_time()
             .with_ansi(false)
-            .with_writer(move || writer.clone())
+            .with_writer(move || writer.try_clone().unwrap())
             .finish();
         tracing::subscriber::with_default(subscriber, || {
             let error = sqlx::Error::Protocol("fixture-private-error".to_owned());
@@ -234,8 +222,8 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR
             );
         });
-        let bytes = output.lock().unwrap();
-        let logs = std::str::from_utf8(&bytes).unwrap();
+        let mut logs = String::new();
+        std::io::Read::read_to_string(&mut output, &mut logs).unwrap();
         assert!(logs.contains("pilot database request failed"));
         assert!(!logs.contains("fixture-private-error"));
     }

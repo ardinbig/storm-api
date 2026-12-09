@@ -307,3 +307,33 @@ async fn pilot_ready_rejects_schema_owner_credentials() {
         StatusCode::SERVICE_UNAVAILABLE
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn pilot_login_with_unrepresentable_token_expiry_returns_a_typed_server_error() {
+    use serde_json::{Value, json};
+    use storm_api::{services::auth_service::hash_password, state::app_state::AuthConfig};
+    let app = TestApp::spawn_without_redis(|mut state| {
+        state.auth_config = std::sync::Arc::new(AuthConfig {
+            jwt_secret: state.auth_config.jwt_secret.clone(),
+            jwt_expiry_hours: i64::MAX,
+        });
+        create_app_for_mode(state, DeploymentMode::Pilot)
+    })
+    .await;
+    let password = "fixture-login-password";
+    let hash = hash_password(password).unwrap();
+    sqlx::query("WITH station AS (INSERT INTO users(id,name,username,password) VALUES(gen_random_uuid(),'Session fixture','overflow-expiry',$1) RETURNING id) INSERT INTO pilot_stations(station_id) SELECT id FROM station")
+        .bind(hash).execute(&app.pool).await.unwrap();
+    let response = app
+        .post_json(
+            "/api/v1/auth/login",
+            &json!({"username":"overflow-expiry","password":password}),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        response.json::<Value>().await.unwrap(),
+        json!({"code":"PILOT_SESSION_UNAVAILABLE"})
+    );
+}

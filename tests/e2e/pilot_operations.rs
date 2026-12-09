@@ -874,3 +874,64 @@ async fn pilot_reports_storage_unavailable_without_returning_internal_details() 
         json!({"code":"PILOT_STORAGE_ERROR"})
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn pilot_denies_invalid_identity_and_requires_a_non_nil_operation_key() {
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
+    let identity = "/api/v1/users/me";
+    let res = app.get_auth(identity, "malformed-fixture-token").await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["code"],
+        "INVALID_SESSION"
+    );
+
+    // A signature is not sufficient: the subject must identify a real actor.
+    let invalid_subject = create_token(&test_config(), "not-a-fixture-actor-id", "agent").unwrap();
+    let res = app
+        .get_auth("/api/v1/fuel-sales/catalog", &invalid_subject)
+        .await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["code"],
+        "PILOT_SCOPE_REQUIRED"
+    );
+
+    let (id, manager) = station(&app.pool, "invalid-key-fixture").await;
+    sqlx::query("INSERT INTO pilot_stations(station_id) VALUES ($1)")
+        .bind(id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let shifts = "/api/v1/station-shifts";
+    for key in [
+        None,
+        Some("not-a-uuid"),
+        Some("00000000-0000-0000-0000-000000000000"),
+    ] {
+        let request = app
+            .client
+            .post(format!("{}{shifts}", app.addr))
+            .bearer_auth(&manager)
+            .json(&json!({}));
+        let request = match key {
+            Some(value) => request.header("Idempotency-Key", value),
+            None => request,
+        };
+        let res = request.send().await.unwrap();
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            res.json::<Value>().await.unwrap()["code"],
+            "INVALID_IDEMPOTENCY_KEY"
+        );
+    }
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM station_shifts WHERE station_id=$1")
+        .bind(id)
+        .fetch_one(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
