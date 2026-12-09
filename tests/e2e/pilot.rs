@@ -92,3 +92,34 @@ fn pilot_requires_its_own_configuration() {
         assert!(stderr.contains(expected), "{stderr}");
     }
 }
+
+#[tokio::test]
+#[serial]
+async fn pilot_browser_preflight_allows_the_operation_header() {
+    let app = TestApp::spawn_with(build_pilot).await;
+    let res = app
+        .client
+        .request(
+            reqwest::Method::OPTIONS,
+            format!("{}/api/v1/fuel-sales", app.addr),
+        )
+        .header("Origin", "https://pilot-client.example")
+        .header("Access-Control-Request-Method", "POST")
+        .header(
+            "Access-Control-Request-Headers",
+            "authorization,content-type,idempotency-key",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), 200);
+    let allowed = res.headers()["access-control-allow-headers"]
+        .to_str()
+        .unwrap();
+    assert!(
+        allowed
+            .split(',')
+            .any(|header| header.trim().eq_ignore_ascii_case("Idempotency-Key")),
+        "pilot browser cannot use the documented operation header: {allowed}"
+    );
+}

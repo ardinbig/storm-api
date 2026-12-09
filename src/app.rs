@@ -107,7 +107,7 @@ pub fn create_app_for_mode(state: AppState, mode: DeploymentMode) -> Router {
                     StatusCode::REQUEST_TIMEOUT,
                     REQUEST_TIMEOUT,
                 ))
-                .layer(cors_layer()),
+                .layer(cors_layer(mode)),
         )
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -115,6 +115,11 @@ pub fn create_app_for_mode(state: AppState, mode: DeploymentMode) -> Router {
         ))
         .fallback(not_found)
         .with_state(state)
+}
+
+/// Checks the pilot schema and actual runtime grants before accepting traffic.
+pub async fn pilot_database_is_ready(pool: &sqlx::PgPool) -> bool {
+    crate::pilot::readiness::database_is_ready(pool).await
 }
 
 fn pilot_routes(state: &AppState) -> Router<AppState> {
@@ -210,15 +215,19 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
 }
 
 /// Builds a permissive CORS layer that allows any origin, common HTTP methods,
-/// and the `Content-Type`, `Authorization`, and `X-Idempotency-Key` headers.
-fn cors_layer() -> CorsLayer {
+/// and `Content-Type`, `Authorization`, and the mode-specific operation header.
+fn cors_layer(mode: DeploymentMode) -> CorsLayer {
+    let operation_header = match mode {
+        DeploymentMode::Legacy => idempotency::IDEMPOTENCY_HEADER_NAME,
+        DeploymentMode::Pilot => crate::pilot::IDEMPOTENCY_HEADER_NAME,
+    };
     CorsLayer::new()
         .allow_origin(tower_http::cors::Any)
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([
             header::CONTENT_TYPE,
             header::AUTHORIZATION,
-            HeaderName::from_static(idempotency::IDEMPOTENCY_HEADER_NAME),
+            HeaderName::from_static(operation_header),
         ])
 }
 

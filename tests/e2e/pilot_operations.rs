@@ -472,3 +472,139 @@ async fn concurrent_shift_open_close_and_transfer_preserve_posted_station() {
     .unwrap();
     assert_eq!(rows, vec![(station_a, 50_533), (station_b, 50_533)]);
 }
+
+#[tokio::test]
+#[serial]
+async fn manager_can_audit_a_closed_shift_across_products_without_hiding_voided_receipts() {
+    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let (station_id, manager) = station(&app.pool, "audit-station").await;
+    let (other_station, other_manager) = station(&app.pool, "audit-other").await;
+    let (_, operator) = agent(&app.pool, station_id, "audit-agent").await;
+    sqlx::query("INSERT INTO pilot_stations(station_id) VALUES ($1),($2)")
+        .bind(station_id)
+        .bind(other_station)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("UPDATE pilot_controls SET writes_paused=false;
+        INSERT INTO pilot_fuel_products(code) VALUES ('diesel'),('gasoline');
+        INSERT INTO pilot_fuel_prices(product_code,unit_price_micro_cdf) VALUES ('gasoline',3200000000);
+        UPDATE pilot_fuel_products SET active_price_id=(SELECT id FROM pilot_fuel_prices WHERE product_code='gasoline') WHERE code='gasoline'")
+        .execute(&app.pool).await.unwrap();
+    let diesel = price(&app.pool, 2_900_000_000).await;
+    let gasoline: Uuid =
+        sqlx::query_scalar("SELECT active_price_id FROM pilot_fuel_products WHERE code='gasoline'")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap();
+    let shifts = "/api/v1/station-shifts";
+    let sales = "/api/v1/fuel-sales";
+    let opened = write(&app, shifts, &manager, Uuid::new_v4(), &json!({})).await;
+    assert_eq!(opened.status(), StatusCode::CREATED);
+    let opened: Value = opened.json().await.unwrap();
+    let shift = opened["id"].as_str().unwrap();
+    let audit = format!("{shifts}/{shift}/receipts");
+    let res = app.get_auth(&audit, &manager).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["code"],
+        "SHIFT_NOT_CLOSED"
+    );
+    let mut recorded = std::collections::BTreeMap::new();
+    for (product, liters, quote, reference, expected) in [
+        ("diesel", "17.425", diesel, "paper-101", "50533"),
+        ("gasoline", "1.250", gasoline, "paper-102", "4000"),
+        ("gasoline", "1.250", gasoline, "paper-duplicate", "4000"),
+    ] {
+        let input = json!({"shift_id":shift,"product_code":product,"quantity_liters":liters,"price_version_id":quote,"external_reference":reference});
+        let res = write(&app, sales, &operator, Uuid::new_v4(), &input).await;
+        assert_eq!(res.status(), StatusCode::CREATED);
+        let receipt: Value = res.json().await.unwrap();
+        assert_eq!(receipt["total_cdf"], expected);
+        recorded.insert(reference, receipt);
+    }
+    let voided = recorded["paper-duplicate"]["id"].as_str().unwrap();
+    let correction = write(
+        &app,
+        &format!("{sales}/{voided}/void"),
+        &manager,
+        Uuid::new_v4(),
+        &json!({"reason":"duplicate station ticket"}),
+    )
+    .await;
+    assert_eq!(correction.status(), StatusCode::CREATED);
+    let correction: Value = correction.json().await.unwrap();
+    assert_eq!(
+        write(
+            &app,
+            &format!("{shifts}/{shift}/close"),
+            &manager,
+            Uuid::new_v4(),
+            &json!({})
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        app.get_auth(&audit, &other_manager).await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        app.get_auth(&audit, &operator).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.get_auth(&format!("{audit}?limit=0"), &manager)
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let mut request = format!("{audit}?limit=1");
+    let mut seen = std::collections::BTreeSet::new();
+    for index in 0..3 {
+        let res = app.get_auth(&request, &manager).await;
+        assert_eq!(res.status(), StatusCode::OK);
+        let page: Value = res.json().await.unwrap();
+        assert_eq!(page["items"].as_array().unwrap().len(), 1);
+        let item = &page["items"][0];
+        let reference = item["receipt"]["external_reference"].as_str().unwrap();
+        assert!(seen.insert(reference.to_owned()));
+        assert_eq!(item["receipt"], recorded[reference]);
+        if reference == "paper-duplicate" {
+            assert_eq!(item["correction"], correction);
+        } else {
+            assert!(item["correction"].is_null());
+        }
+        if index < 2 {
+            assert_eq!(page["next_after_id"], item["receipt"]["id"]);
+            request = format!(
+                "{audit}?limit=1&after_id={}",
+                page["next_after_id"].as_str().unwrap()
+            );
+        } else {
+            assert!(page["next_after_id"].is_null());
+        }
+    }
+    assert_eq!(seen.len(), 3);
+    let compare = format!("{shifts}/{shift}/reconcile");
+    let mut external = json!({"source_reference":"fixture-register","total_cdf":"54533","products":[
+        {"product_code":"diesel","quantity_liters":"17.425","total_cdf":"50533"},
+        {"product_code":"gasoline","quantity_liters":"1.250","total_cdf":"4000"}
+    ]});
+    let compare_response: Value = write(&app, &compare, &manager, Uuid::new_v4(), &external)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(compare_response["matches"], true);
+    assert_eq!(compare_response["recorded"]["voided_sales"], 1);
+    external["products"][0]["total_cdf"] = json!("50532");
+    external["products"][1]["total_cdf"] = json!("4001");
+    let compare_response: Value = write(&app, &compare, &manager, Uuid::new_v4(), &external)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(compare_response["matches"], false);
+}

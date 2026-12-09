@@ -9,7 +9,7 @@ pub(crate) mod session;
 
 use axum::{
     Extension, Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -60,8 +60,10 @@ impl IntoResponse for PilotError {
 fn problem(status: StatusCode, code: &'static str) -> PilotError {
     PilotError::Problem(status, code)
 }
+pub(crate) const IDEMPOTENCY_HEADER_NAME: &str = "idempotency-key";
+
 fn operation_key(headers: &HeaderMap) -> Result<Uuid> {
-    let mut keys = headers.get_all("idempotency-key").iter();
+    let mut keys = headers.get_all(IDEMPOTENCY_HEADER_NAME).iter();
     let key = keys
         .next()
         .and_then(|raw| raw.to_str().ok())
@@ -86,6 +88,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/api/v1/fuel-sales/{id}", get(get_sale))
         .route("/api/v1/fuel-sales/catalog", get(catalog))
         .route("/api/v1/station-shifts/{id}/summary", get(shift_summary))
+        .route("/api/v1/station-shifts/{id}/receipts", get(shift_receipts))
         .route("/api/v1/station-shifts/{id}/reconcile", post(compare_shift))
         .route("/api/v1/fuel-sales/{id}/void", post(void_sale))
         .route("/api/v1/fuel-sales/operations/{key}", get(recover_sale))
@@ -187,5 +190,16 @@ async fn compare_shift(
 ) -> Result<Json<reconciliation::Comparison>> {
     Ok(Json(
         reconciliation::compare(&pool, &user, id, input).await?,
+    ))
+}
+
+async fn shift_receipts(
+    State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+    Query(page): Query<reconciliation::ReceiptQuery>,
+) -> Result<Json<reconciliation::ReceiptPage>> {
+    Ok(Json(
+        reconciliation::receipts(&pool, &user, id, page).await?,
     ))
 }

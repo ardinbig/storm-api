@@ -55,8 +55,8 @@ pub(super) struct PriceQuote {
 }
 
 #[derive(FromRow)]
-struct SaleRow {
-    id: Uuid,
+pub(super) struct SaleRow {
+    pub(super) id: Uuid,
     station_id: Uuid,
     shift_id: Uuid,
     operator_id: Uuid,

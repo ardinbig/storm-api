@@ -13,20 +13,26 @@
         "responses": {
           "200": {
             "description": "Successful operation"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
           }
         }
       }
     },
     "/ready": {
       "get": {
-        "summary": "Exact migration and database readiness",
+        "summary": "Exact migration, database and runtime-role readiness",
         "security": [],
         "responses": {
           "200": {
             "description": "Successful operation"
           },
           "503": {
-            "description": "Database unavailable or schema does not match"
+            "description": "Database unavailable, schema mismatch or unsafe runtime role"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
           }
         }
       }
@@ -54,6 +60,19 @@
           },
           "401": {
             "description": "Invalid credentials or account not eligible for the pilot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -98,6 +117,19 @@
           },
           "401": {
             "description": "Invalid credentials or account not eligible for the pilot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -151,8 +183,11 @@
               }
             }
           },
-          "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -203,8 +238,11 @@
               }
             }
           },
-          "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -266,7 +304,7 @@
             }
           },
           "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+            "description": "PILOT_WRITES_PAUSED: new effects are paused; authorized recovery remains available",
             "content": {
               "application/json": {
                 "schema": {
@@ -290,6 +328,19 @@
           },
           "422": {
             "description": "JSON request does not match its schema"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -356,7 +407,7 @@
             }
           },
           "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+            "description": "PILOT_WRITES_PAUSED: new effects are paused; authorized recovery remains available",
             "content": {
               "application/json": {
                 "schema": {
@@ -373,6 +424,19 @@
           },
           "422": {
             "description": "JSON request does not match its schema"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -437,8 +501,14 @@
               }
             }
           },
-          "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -446,9 +516,6 @@
                 }
               }
             }
-          },
-          "404": {
-            "description": "The record is not visible in the caller’s scope"
           }
         },
         "parameters": [
@@ -503,16 +570,6 @@
               }
             }
           },
-          "503": {
-            "description": "Pilot writes paused or dependency unavailable",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EmergencyProblem"
-                }
-              }
-            }
-          },
           "404": {
             "description": "The record is not visible in the caller’s scope"
           },
@@ -521,6 +578,19 @@
           },
           "422": {
             "description": "JSON request does not match its schema"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -543,7 +613,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Aggregate comparison only. A match is not ticket-by-ticket reconciliation, sign-off or payment evidence."
       }
     },
     "/api/v1/fuel-sales/catalog": {
@@ -588,8 +659,11 @@
               }
             }
           },
-          "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -651,7 +725,7 @@
             }
           },
           "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+            "description": "PILOT_WRITES_PAUSED: new effects are paused; authorized recovery remains available",
             "content": {
               "application/json": {
                 "schema": {
@@ -678,6 +752,19 @@
           },
           "422": {
             "description": "JSON request does not match its schema"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -743,8 +830,14 @@
               }
             }
           },
-          "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+          "404": {
+            "description": "The record is not visible in the caller’s scope"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -752,9 +845,6 @@
                 }
               }
             }
-          },
-          "404": {
-            "description": "The record is not visible in the caller’s scope"
           }
         },
         "parameters": [
@@ -809,8 +899,14 @@
               }
             }
           },
-          "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+          "404": {
+            "description": "No receipt is visible yet in the caller’s scope; a request still in progress may commit later."
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -818,9 +914,6 @@
                 }
               }
             }
-          },
-          "404": {
-            "description": "The record is not visible in the caller’s scope"
           }
         },
         "parameters": [
@@ -886,7 +979,7 @@
             }
           },
           "503": {
-            "description": "Pilot writes paused or dependency unavailable",
+            "description": "PILOT_WRITES_PAUSED: new effects are paused; authorized recovery remains available",
             "content": {
               "application/json": {
                 "schema": {
@@ -913,6 +1006,19 @@
           },
           "422": {
             "description": "JSON request does not match its schema"
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -942,6 +1048,114 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VoidInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/station-shifts/{id}/receipts": {
+      "get": {
+        "summary": "Page through the original receipts and any voids for a closed shift",
+        "description": "Station manager only. Continue with next_after_id until it is null. This is audit evidence, not settlement or sign-off.",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "after_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Immutable page of receipts and corrections",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClosedShiftReceiptPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed pagination or INVALID_PAGE_LIMIT"
+          },
+          "401": {
+            "description": "Missing, expired or revoked session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Station manager scope is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Shift is not visible in the caller’s scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "SHIFT_NOT_CLOSED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request timed out. For an ambiguous write, keep the same operation key and recover or retry the original intent."
+          },
+          "500": {
+            "description": "PILOT_STORAGE_ERROR or other internal failure. Do not assume an ambiguous write did not commit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
               }
             }
           }
@@ -1388,6 +1602,52 @@
           "id",
           "role",
           "token"
+        ],
+        "additionalProperties": false
+      },
+      "AuditedFuelReceipt": {
+        "type": "object",
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/FuelReceipt"
+          },
+          "correction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoidReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "receipt",
+          "correction"
+        ],
+        "additionalProperties": false
+      },
+      "ClosedShiftReceiptPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditedFuelReceipt"
+            }
+          },
+          "next_after_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "items",
+          "next_after_id"
         ],
         "additionalProperties": false
       }

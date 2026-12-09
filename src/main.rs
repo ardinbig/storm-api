@@ -85,22 +85,31 @@ async fn main() -> std::process::ExitCode {
         }
     }
 
-    // Redis — optional; the application degrades gracefully when unavailable.
-    let redis = match redis::Client::open(env_or("REDIS_URL", "redis://127.0.0.1:6379")) {
-        Ok(client) => match redis::aio::ConnectionManager::new(client).await {
-            Ok(mgr) => {
-                tracing::info!("Redis connection established");
-                Some(mgr)
-            }
+    if mode == DeploymentMode::Pilot && !app::pilot_database_is_ready(&pool).await {
+        tracing::error!("pilot database does not match the required schema or runtime role");
+        return std::process::ExitCode::FAILURE;
+    }
+
+    // Only legacy endpoints use Redis. Pilot boot must not wait for it.
+    let redis = if mode == DeploymentMode::Legacy {
+        match redis::Client::open(env_or("REDIS_URL", "redis://127.0.0.1:6379")) {
+            Ok(client) => match redis::aio::ConnectionManager::new(client).await {
+                Ok(mgr) => {
+                    tracing::info!("Redis connection established");
+                    Some(mgr)
+                }
+                Err(e) => {
+                    tracing::warn!("Redis unavailable (connection failed: {e}), caching disabled");
+                    None
+                }
+            },
             Err(e) => {
-                tracing::warn!("Redis unavailable (connection failed: {e}), caching disabled");
+                tracing::warn!("Redis unavailable (invalid URL: {e}), caching disabled");
                 None
             }
-        },
-        Err(e) => {
-            tracing::warn!("Redis unavailable (invalid URL: {e}), caching disabled");
-            None
         }
+    } else {
+        None
     };
 
     let ready = Arc::new(AtomicBool::new(true));

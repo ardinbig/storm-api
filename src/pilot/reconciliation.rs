@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::{
     Result, problem,
+    records::{FuelReceipt, SaleRow},
     scope::{Actor, actor, ensure_unpaused, lock_operation},
 };
 use crate::models::user::CurrentUser;
@@ -280,5 +281,77 @@ pub(super) async fn compare(
         matches,
         recorded,
         station_totals: external,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReceiptQuery {
+    limit: Option<u16>,
+    after_id: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+struct AuditedReceipt {
+    receipt: FuelReceipt,
+    correction: Option<VoidReceipt>,
+}
+
+#[derive(Serialize)]
+pub(super) struct ReceiptPage {
+    items: Vec<AuditedReceipt>,
+    next_after_id: Option<Uuid>,
+}
+
+pub(super) async fn receipts(
+    pool: &PgPool,
+    user: &CurrentUser,
+    shift: Uuid,
+    page: ReceiptQuery,
+) -> Result<ReceiptPage> {
+    let limit = page.limit.unwrap_or(100);
+    if !(1..=200).contains(&limit) {
+        return Err(problem(StatusCode::BAD_REQUEST, "INVALID_PAGE_LIMIT"));
+    }
+    let mut tx = pool.begin().await?;
+    let Actor::Manager(station) = actor(&mut tx, user).await? else {
+        return Err(denied());
+    };
+    let closed = sqlx::query_scalar::<_, bool>(
+        "SELECT closed_at IS NOT NULL FROM station_shifts WHERE id=$1 AND station_id=$2 FOR SHARE",
+    )
+    .bind(shift)
+    .bind(station)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(missing)?;
+    if !closed {
+        return Err(problem(StatusCode::CONFLICT, "SHIFT_NOT_CLOSED"));
+    }
+    let mut sales = sqlx::query_as::<_, SaleRow>(
+        "SELECT * FROM fuel_sales WHERE station_id=$1 AND shift_id=$2 AND ($3::uuid IS NULL OR id>$3) ORDER BY id LIMIT $4",
+    ).bind(station).bind(shift).bind(page.after_id).bind(i64::from(limit) + 1).fetch_all(&mut *tx).await?;
+    let has_more = sales.len() > usize::from(limit);
+    sales.truncate(usize::from(limit));
+    let next_after_id = if has_more {
+        sales.last().map(|row| row.id)
+    } else {
+        None
+    };
+    let ids: Vec<_> = sales.iter().map(|row| row.id).collect();
+    let mut corrections: std::collections::HashMap<_,_> = sqlx::query_as::<_, VoidReceipt>(
+        "SELECT sale_id,manager_id,operation_id,reason,recorded_at FROM fuel_sale_voids WHERE sale_id=ANY($1)",
+    ).bind(&ids).fetch_all(&mut *tx).await?.into_iter().map(|row| (row.sale_id,row)).collect();
+    tx.commit().await?;
+    let items = sales
+        .into_iter()
+        .map(|row| AuditedReceipt {
+            correction: corrections.remove(&row.id),
+            receipt: row.into(),
+        })
+        .collect();
+    Ok(ReceiptPage {
+        items,
+        next_after_id,
     })
 }
