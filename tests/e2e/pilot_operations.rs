@@ -608,3 +608,265 @@ async fn manager_can_audit_a_closed_shift_across_products_without_hiding_voided_
         .unwrap();
     assert_eq!(compare_response["matches"], false);
 }
+
+#[tokio::test]
+#[serial]
+async fn pilot_rejects_invalid_intent_without_claiming_an_operation_or_moving_balance() {
+    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let (station_id, manager) = station(&app.pool, "validation-station").await;
+    let (agent_id, operator) = agent(&app.pool, station_id, "validation-operator").await;
+    sqlx::query("INSERT INTO pilot_stations(station_id) VALUES ($1)")
+        .bind(station_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("UPDATE pilot_controls SET writes_paused=false; INSERT INTO pilot_fuel_products(code) VALUES ('diesel')")
+        .execute(&app.pool).await.unwrap();
+    let price_id = price(&app.pool, 2_900_000_000).await;
+    let shifts = "/api/v1/station-shifts";
+    let sales = "/api/v1/fuel-sales";
+    let empty = json!({});
+    let opened: Value = write(&app, shifts, &manager, Uuid::new_v4(), &empty)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let shift_id = opened["id"].as_str().unwrap();
+    let body = json!({"shift_id":shift_id,"product_code":"diesel","quantity_liters":"17.425","price_version_id":price_id});
+    let key = Uuid::new_v4();
+    let mut invalid = body.clone();
+    invalid["quantity_liters"] = json!("17.4251");
+    let res = write(&app, sales, &operator, key, &invalid).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["code"],
+        "INVALID_FUEL_AMOUNT"
+    );
+    invalid = body.clone();
+    invalid["external_reference"] = json!("bad\nreference");
+    let res = write(&app, sales, &operator, key, &invalid).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["code"],
+        "INVALID_EXTERNAL_REFERENCE"
+    );
+    let old_url = format!("{}{sales}", app.addr);
+    let key_text = key.to_string();
+    let res = app
+        .client
+        .post(&old_url)
+        .bearer_auth(&operator)
+        .json(&body)
+        .header("Idempotency-Key", key_text.as_str())
+        .header("Idempotency-Key", key_text.as_str())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["code"],
+        "INVALID_IDEMPOTENCY_KEY"
+    );
+    assert_eq!(
+        write(&app, sales, &manager, key, &body).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.get_auth(&format!("{sales}/operations/{key}"), &manager)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let price_max = price(&app.pool, i64::MAX).await;
+    let overflow = json!({"shift_id":shift_id,"product_code":"diesel","quantity_liters":"9223372036854775.807","price_version_id":price_max});
+    let res = write(&app, sales, &operator, key, &overflow).await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["code"],
+        "INVALID_FUEL_AMOUNT"
+    );
+    let active = price(&app.pool, 2_900_000_000).await;
+    let mut body = body;
+    body["price_version_id"] = json!(active);
+    let close = format!("{shifts}/{shift_id}/close");
+    let summary = format!("{shifts}/{shift_id}/summary");
+    assert_eq!(
+        write(&app, &close, &operator, key, &empty).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        app.get_auth(&summary, &operator).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    sqlx::query("UPDATE pilot_controls SET writes_paused=true")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let res = write(&app, &close, &manager, key, &empty).await;
+    assert_eq!(res.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        res.json::<Value>().await.unwrap()["code"],
+        "PILOT_WRITES_PAUSED"
+    );
+    assert_eq!(
+        write(&app, sales, &operator, key, &body).await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM fuel_sales")
+            .fetch_one(&app.pool)
+            .await
+            .unwrap(),
+        0
+    );
+    sqlx::query("UPDATE pilot_controls SET writes_paused=false")
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    let res = write(&app, sales, &operator, key, &body).await;
+    assert_eq!(res.status(), StatusCode::CREATED);
+    let receipt: Value = res.json().await.unwrap();
+    assert_eq!(receipt["total_cdf"], "50533");
+    assert_eq!(
+        app.get_auth(
+            &format!("{sales}/{}", receipt["id"].as_str().unwrap()),
+            &operator
+        )
+        .await
+        .json::<Value>()
+        .await
+        .unwrap(),
+        receipt
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, f64>("SELECT balance FROM agent_accounts WHERE id=$1")
+            .bind(agent_id)
+            .fetch_one(&app.pool)
+            .await
+            .unwrap(),
+        250.0
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn reconciliation_rejects_invalid_external_totals_and_denies_changes_to_closed_sales() {
+    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let (station_id, manager) = station(&app.pool, "reports-station").await;
+    let (_, operator) = agent(&app.pool, station_id, "reports-operator").await;
+    sqlx::query("INSERT INTO pilot_stations(station_id) VALUES ($1)")
+        .bind(station_id)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("UPDATE pilot_controls SET writes_paused=false; INSERT INTO pilot_fuel_products(code) VALUES ('diesel')")
+        .execute(&app.pool).await.unwrap();
+    let quote = price(&app.pool, 2_900_000_000).await;
+    let shifts = "/api/v1/station-shifts";
+    let sales = "/api/v1/fuel-sales";
+    let opened: Value = write(&app, shifts, &manager, Uuid::new_v4(), &json!({}))
+        .await
+        .json()
+        .await
+        .unwrap();
+    let shift_id = opened["id"].as_str().unwrap();
+    let compare = format!("{shifts}/{shift_id}/reconcile");
+    let product = json!({"product_code":"diesel","quantity_liters":"17.425","total_cdf":"50533"});
+    let mut report =
+        json!({"source_reference":"shift-register","total_cdf":"50533","products":[product]});
+    for (field, value) in [
+        ("source_reference", json!("")),
+        ("total_cdf", json!("50533.0")),
+        ("total_cdf", json!("five")),
+        (
+            "products",
+            json!([{"product_code":"diesel:","quantity_liters":"17.425","total_cdf":"50533"}]),
+        ),
+        ("products", json!([product, product])),
+    ] {
+        let mut invalid = report.clone();
+        invalid[field] = value;
+        let res = write(&app, &compare, &manager, Uuid::new_v4(), &invalid).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            res.json::<Value>().await.unwrap()["code"],
+            "INVALID_STATION_TOTALS"
+        );
+    }
+    let input = json!({"shift_id":shift_id,"product_code":"diesel","quantity_liters":"17.425","price_version_id":quote});
+    let first: Value = write(&app, sales, &operator, Uuid::new_v4(), &input)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let second: Value = write(&app, sales, &operator, Uuid::new_v4(), &input)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let void_path = |receipt: &Value| format!("{sales}/{}/void", receipt["id"].as_str().unwrap());
+    let void_key = Uuid::new_v4();
+    let invalid = write(
+        &app,
+        &void_path(&first),
+        &manager,
+        void_key,
+        &json!({"reason":""}),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        invalid.json::<Value>().await.unwrap()["code"],
+        "INVALID_CORRECTION_REASON"
+    );
+    let reason = json!({"reason":"duplicate ticket"});
+    assert_eq!(
+        write(&app, &void_path(&first), &manager, void_key, &reason)
+            .await
+            .status(),
+        StatusCode::CREATED
+    );
+    let conflict = write(&app, &void_path(&second), &manager, void_key, &reason).await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        conflict.json::<Value>().await.unwrap()["code"],
+        "IDEMPOTENCY_CONFLICT"
+    );
+    let close = format!("{shifts}/{shift_id}/close");
+    assert_eq!(
+        write(&app, &close, &manager, Uuid::new_v4(), &json!({}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let res = write(&app, &void_path(&second), &manager, Uuid::new_v4(), &reason).await;
+    assert_eq!(res.status(), StatusCode::CONFLICT);
+    assert_eq!(res.json::<Value>().await.unwrap()["code"], "SHIFT_CLOSED");
+    report["total_cdf"] = json!("050533");
+    let res = write(&app, &compare, &manager, Uuid::new_v4(), &report).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let check: Value = res.json().await.unwrap();
+    assert_eq!(check["matches"], true);
+    assert_eq!(check["recorded"]["voided_sales"], 1);
+    assert_eq!(check["recorded"]["total_cdf"], "50533");
+}
+
+#[tokio::test]
+#[serial]
+async fn pilot_reports_storage_unavailable_without_returning_internal_details() {
+    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let unknown_role =
+        create_token(&test_config(), &Uuid::new_v4().to_string(), "customer").unwrap();
+    let catalog = "/api/v1/fuel-sales/catalog";
+    assert_eq!(
+        app.get_auth(catalog, &unknown_role).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    app.pool.close().await;
+    let res = app.get_auth(catalog, &unknown_role).await;
+    assert_eq!(res.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        res.json::<Value>().await.unwrap(),
+        json!({"code":"PILOT_STORAGE_ERROR"})
+    );
+}
