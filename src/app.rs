@@ -132,7 +132,14 @@ fn pilot_routes(state: &AppState) -> Router<AppState> {
             "/api/v1/pilot/openapi.json",
             get(crate::pilot::contract::document),
         )
-        .merge(public_routes())
+        .route(
+            "/api/v1/auth/login",
+            post(crate::pilot::session::manager_login),
+        )
+        .route(
+            "/api/v1/agents/login",
+            post(crate::pilot::session::operator_login),
+        )
 }
 
 fn legacy_routes(state: &AppState) -> Router<AppState> {

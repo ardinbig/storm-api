@@ -24,20 +24,26 @@ pub(super) async fn actor(tx: &mut Transaction<'_, Postgres>, user: &CurrentUser
     let denied = || problem(StatusCode::FORBIDDEN, "PILOT_SCOPE_REQUIRED");
     let id = Uuid::try_parse(&user.id).map_err(|_| denied())?;
     match user.role.as_str() {
-        "user" => sqlx::query_scalar::<_, Uuid>("SELECT u.id FROM users u JOIN pilot_stations p ON p.station_id = u.id WHERE u.id = $1 AND u.role = 'user' AND p.enabled FOR SHARE OF u, p")
-            .bind(id).fetch_optional(&mut **tx).await?.map(Actor::Manager).ok_or_else(denied),
-        "agent" => sqlx::query_scalar::<_, Uuid>("SELECT a.station_id FROM agent_accounts a JOIN pilot_stations p ON p.station_id = a.station_id JOIN users u ON u.id = p.station_id WHERE a.id = $1 AND a.password IS NOT NULL AND p.enabled AND u.role = 'user' FOR SHARE OF a, p, u")
-            .bind(id).fetch_optional(&mut **tx).await?.map(|station| Actor::Operator { id, station }).ok_or_else(denied),
+        "user" => sqlx::query_scalar::<_, Uuid>("SELECT * FROM public.pilot_lock_manager($1)")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .map(Actor::Manager)
+            .ok_or_else(denied),
+        "agent" => sqlx::query_scalar::<_, Uuid>("SELECT * FROM public.pilot_lock_operator($1)")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .map(|station| Actor::Operator { id, station })
+            .ok_or_else(denied),
         _ => Err(denied()),
     }
 }
 
 pub(super) async fn ensure_unpaused(tx: &mut Transaction<'_, Postgres>) -> Result<()> {
-    let paused = sqlx::query_scalar::<_, bool>(
-        "SELECT writes_paused FROM pilot_controls WHERE singleton FOR SHARE",
-    )
-    .fetch_optional(&mut **tx)
-    .await?;
+    let paused = sqlx::query_scalar::<_, bool>("SELECT * FROM public.pilot_lock_pause()")
+        .fetch_optional(&mut **tx)
+        .await?;
     if paused != Some(false) {
         return Err(problem(
             StatusCode::SERVICE_UNAVAILABLE,

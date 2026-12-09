@@ -41,7 +41,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SystemLogin"
+                  "$ref": "#/components/schemas/PilotSession"
                 }
               }
             }
@@ -53,7 +53,14 @@
             "description": "JSON request does not match its schema"
           },
           "401": {
-            "description": "Invalid credentials"
+            "description": "Invalid credentials or account not eligible for the pilot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -78,7 +85,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AgentLogin"
+                  "$ref": "#/components/schemas/PilotSession"
                 }
               }
             }
@@ -90,7 +97,14 @@
             "description": "JSON request does not match its schema"
           },
           "401": {
-            "description": "Invalid credentials"
+            "description": "Invalid credentials or account not eligible for the pilot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmergencyProblem"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -973,38 +987,6 @@
         ],
         "additionalProperties": false
       },
-      "SystemLogin": {
-        "type": "object",
-        "properties": {
-          "token": {
-            "type": "string"
-          },
-          "user": {
-            "type": "object"
-          }
-        },
-        "required": [
-          "token",
-          "user"
-        ],
-        "additionalProperties": false
-      },
-      "AgentLogin": {
-        "type": "object",
-        "properties": {
-          "token": {
-            "type": "string"
-          },
-          "agent": {
-            "type": "object"
-          }
-        },
-        "required": [
-          "token",
-          "agent"
-        ],
-        "additionalProperties": false
-      },
       "Identity": {
         "type": "object",
         "properties": {
@@ -1381,6 +1363,31 @@
           "matches",
           "recorded",
           "station_totals"
+        ],
+        "additionalProperties": false
+      },
+      "PilotSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "agent"
+            ]
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "token"
         ],
         "additionalProperties": false
       }

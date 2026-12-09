@@ -54,6 +54,31 @@ pub fn create_token(
     user_id: &str,
     role: &str,
 ) -> Result<String, jsonwebtoken::errors::Error> {
+    sign_session(config, user_id, role, None)
+}
+
+/// Issues a distinct pilot session so logout invalidates only this sign-in.
+pub(crate) fn create_pilot_token(
+    config: &AuthConfig,
+    user_id: &str,
+    role: &str,
+) -> Result<String, jsonwebtoken::errors::Error> {
+    sign_session(config, user_id, role, Some(uuid::Uuid::new_v4()))
+}
+
+fn sign_session(
+    config: &AuthConfig,
+    user_id: &str,
+    role: &str,
+    jti: Option<uuid::Uuid>,
+) -> Result<String, jsonwebtoken::errors::Error> {
+    #[derive(serde::Serialize)]
+    struct SessionClaims {
+        #[serde(flatten)]
+        claims: Claims,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        jti: Option<uuid::Uuid>,
+    }
     let now = Utc::now();
     let expiry = chrono::TimeDelta::try_hours(config.jwt_expiry_hours)
         .and_then(|lifetime| now.checked_add_signed(lifetime))
@@ -66,7 +91,7 @@ pub fn create_token(
     };
     encode(
         &Header::default(),
-        &claims,
+        &SessionClaims { claims, jti },
         &EncodingKey::from_secret(config.jwt_secret.as_bytes()),
     )
 }

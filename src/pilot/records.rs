@@ -161,11 +161,9 @@ pub(super) async fn close(pool: &PgPool, user: &CurrentUser, shift: Uuid) -> Res
     };
     // Lock the pause row before locking the shift, matching the sale path.
     // A paused deployment still accepts a naturally idempotent receipt lookup.
-    let paused = sqlx::query_scalar::<_, bool>(
-        "SELECT writes_paused FROM pilot_controls WHERE singleton FOR SHARE",
-    )
-    .fetch_optional(&mut *tx)
-    .await?
+    let paused = sqlx::query_scalar::<_, bool>("SELECT * FROM public.pilot_lock_pause()")
+        .fetch_optional(&mut *tx)
+        .await?
         != Some(false);
     let state = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
         "SELECT closed_at FROM station_shifts WHERE id = $1 AND station_id = $2 FOR UPDATE",
@@ -257,13 +255,11 @@ pub(super) async fn record(
     if closed {
         return Err(problem(StatusCode::CONFLICT, "SHIFT_CLOSED"));
     }
-    let active = sqlx::query_scalar::<_, Option<Uuid>>(
-        "SELECT active_price_id FROM pilot_fuel_products WHERE code=$1 FOR SHARE",
-    )
-    .bind(&input.product_code)
-    .fetch_optional(&mut *tx)
-    .await?
-    .flatten();
+    let active = sqlx::query_scalar::<_, Option<Uuid>>("SELECT * FROM public.pilot_lock_price($1)")
+        .bind(&input.product_code)
+        .fetch_optional(&mut *tx)
+        .await?
+        .flatten();
     if active != Some(input.price_version_id) {
         return Err(problem(StatusCode::CONFLICT, "PRICE_CHANGED"));
     }
