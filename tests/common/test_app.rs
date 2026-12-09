@@ -2,14 +2,13 @@ use sqlx::PgPool;
 
 use crate::common::{host_port_ipv4_with_retry, register_and_login, test_config};
 
-/// A self-contained test server backed by disposable PostgreSQL and Redis
-/// containers.
+/// A self-contained test server with disposable PostgreSQL and optional Redis.
 pub struct TestApp {
     pub addr: String,
     pub client: reqwest::Client,
     pub pool: PgPool,
     _pg_container: testcontainers::ContainerAsync<testcontainers_modules::postgres::Postgres>,
-    _redis_container: testcontainers::ContainerAsync<testcontainers_modules::redis::Redis>,
+    _redis_container: Option<testcontainers::ContainerAsync<testcontainers_modules::redis::Redis>>,
 }
 
 impl TestApp {
@@ -23,6 +22,20 @@ impl TestApp {
 
     pub async fn spawn_with(
         build: impl FnOnce(storm_api::state::app_state::AppState) -> axum::Router,
+    ) -> Self {
+        Self::spawn_inner(build, true).await
+    }
+
+    /// Pilot requests must work with no Redis container or client at all.
+    pub async fn spawn_without_redis(
+        build: impl FnOnce(storm_api::state::app_state::AppState) -> axum::Router,
+    ) -> Self {
+        Self::spawn_inner(build, false).await
+    }
+
+    async fn spawn_inner(
+        build: impl FnOnce(storm_api::state::app_state::AppState) -> axum::Router,
+        with_redis: bool,
     ) -> Self {
         use std::sync::{
             Arc,
@@ -56,22 +69,28 @@ impl TestApp {
             .await
             .expect("Failed to run migrations");
 
-        let redis_container = Redis::default()
-            .with_tag("8-bookworm")
-            .start()
-            .await
-            .expect("Failed to start Redis container");
+        let (redis, redis_container) = if with_redis {
+            let container = Redis::default()
+                .with_tag("8-bookworm")
+                .start()
+                .await
+                .expect("Failed to start Redis container");
 
-        let redis_port = host_port_ipv4_with_retry(&redis_container, 6379).await;
-        let redis_url = format!("redis://127.0.0.1:{redis_port}");
-        let redis_client = redis::Client::open(redis_url).expect("Failed to create Redis client");
-        let redis_conn = redis::aio::ConnectionManager::new(redis_client)
-            .await
-            .expect("Failed to connect to Redis container");
+            let redis_port = host_port_ipv4_with_retry(&container, 6379).await;
+            let redis_url = format!("redis://127.0.0.1:{redis_port}");
+            let redis_client =
+                redis::Client::open(redis_url).expect("Failed to create Redis client");
+            let redis_conn = redis::aio::ConnectionManager::new(redis_client)
+                .await
+                .expect("Failed to connect to Redis container");
+            (Some(redis_conn), Some(container))
+        } else {
+            (None, None)
+        };
 
         let state = AppState {
             pool: pool.clone(),
-            redis: Some(redis_conn),
+            redis,
             auth_config: Arc::new(test_config()),
             ready: Arc::new(AtomicBool::new(true)),
             request_count: Arc::new(AtomicU64::new(0)),

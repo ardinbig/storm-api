@@ -125,6 +125,15 @@ fn invalid_amount() -> super::PilotError {
     problem(StatusCode::BAD_REQUEST, "INVALID_FUEL_AMOUNT")
 }
 
+fn catalog_unit_price(micros: i64) -> Result<UnitPriceCdf> {
+    UnitPriceCdf::from_micro_cdf(micros).ok_or_else(|| {
+        problem(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "PILOT_CATALOG_UNAVAILABLE",
+        )
+    })
+}
+
 pub(super) async fn open(
     pool: &PgPool,
     user: &CurrentUser,
@@ -270,9 +279,7 @@ pub(super) async fn record(
     .bind(&input.product_code)
     .fetch_one(&mut *tx)
     .await?;
-    let price = decimal(micros, 6)
-        .parse::<UnitPriceCdf>()
-        .map_err(|_| invalid_amount())?;
+    let price = catalog_unit_price(micros)?;
     let total = total_cdf(qty, price).map_err(|_| invalid_amount())?;
     let saved = sqlx::query_as::<_,SaleRow>("INSERT INTO fuel_sales (station_id,shift_id,operator_id,operation_id,product_code,price_version_id,quantity_ml,unit_price_micro_cdf,total_cdf,external_reference) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *")
         .bind(station).bind(input.shift_id).bind(id).bind(key).bind(input.product_code).bind(input.price_version_id)
@@ -321,4 +328,24 @@ pub(super) async fn catalog(pool: &PgPool, user: &CurrentUser) -> Result<Vec<Pri
             unit_price_cdf: decimal(row.unit_price_micro_cdf, 6),
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_persisted_price_is_a_catalog_error_not_an_operator_input_error() {
+        let price = catalog_unit_price(2_900_001_002).ok().unwrap();
+        assert_eq!(price.micro_cdf(), 2_900_001_002);
+        for bad in [0, -1] {
+            assert!(matches!(
+                catalog_unit_price(bad),
+                Err(super::super::PilotError::Problem(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "PILOT_CATALOG_UNAVAILABLE"
+                ))
+            ));
+        }
+    }
 }

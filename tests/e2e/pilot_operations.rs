@@ -52,11 +52,9 @@ async fn write(
 #[tokio::test]
 #[serial]
 async fn enrolled_station_records_and_recovers_one_receipt_without_wallet_effect() {
-    let app = TestApp::spawn_with(|mut state| {
-        state.redis = None;
-        create_app_for_mode(state, DeploymentMode::Pilot)
-    })
-    .await;
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
     let (station_a, manager) = station(&app.pool, "pilot-a").await;
     let (station_b, other_manager) = station(&app.pool, "pilot-b").await;
     let (agent_id, token) = agent(&app.pool, station_a, "pilot-agent").await;
@@ -327,11 +325,9 @@ async fn wait_for_pilot_lock(pool: &PgPool, blocker: i32) {
 #[tokio::test]
 #[serial]
 async fn concurrent_shift_open_close_and_transfer_preserve_posted_station() {
-    let app = TestApp::spawn_with(|mut state| {
-        state.redis = None;
-        create_app_for_mode(state, DeploymentMode::Pilot)
-    })
-    .await;
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
     let (station_a, manager_a) = station(&app.pool, "race-station-a").await;
     let (station_b, manager_b) = station(&app.pool, "race-station-b").await;
     let (agent_id, operator) = agent(&app.pool, station_a, "race-agent").await;
@@ -476,7 +472,9 @@ async fn concurrent_shift_open_close_and_transfer_preserve_posted_station() {
 #[tokio::test]
 #[serial]
 async fn manager_can_audit_a_closed_shift_across_products_without_hiding_voided_receipts() {
-    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
     let (station_id, manager) = station(&app.pool, "audit-station").await;
     let (other_station, other_manager) = station(&app.pool, "audit-other").await;
     let (_, operator) = agent(&app.pool, station_id, "audit-agent").await;
@@ -612,7 +610,9 @@ async fn manager_can_audit_a_closed_shift_across_products_without_hiding_voided_
 #[tokio::test]
 #[serial]
 async fn pilot_rejects_invalid_intent_without_claiming_an_operation_or_moving_balance() {
-    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
     let (station_id, manager) = station(&app.pool, "validation-station").await;
     let (agent_id, operator) = agent(&app.pool, station_id, "validation-operator").await;
     sqlx::query("INSERT INTO pilot_stations(station_id) VALUES ($1)")
@@ -751,7 +751,9 @@ async fn pilot_rejects_invalid_intent_without_claiming_an_operation_or_moving_ba
 #[tokio::test]
 #[serial]
 async fn reconciliation_rejects_invalid_external_totals_and_denies_changes_to_closed_sales() {
-    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
     let (station_id, manager) = station(&app.pool, "reports-station").await;
     let (_, operator) = agent(&app.pool, station_id, "reports-operator").await;
     sqlx::query("INSERT INTO pilot_stations(station_id) VALUES ($1)")
@@ -854,7 +856,9 @@ async fn reconciliation_rejects_invalid_external_totals_and_denies_changes_to_cl
 #[tokio::test]
 #[serial]
 async fn pilot_reports_storage_unavailable_without_returning_internal_details() {
-    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
     let unknown_role =
         create_token(&test_config(), &Uuid::new_v4().to_string(), "customer").unwrap();
     let catalog = "/api/v1/fuel-sales/catalog";

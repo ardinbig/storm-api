@@ -70,13 +70,52 @@ fn denied() -> super::PilotError {
 fn missing() -> super::PilotError {
     problem(StatusCode::NOT_FOUND, "PILOT_RECORD_NOT_FOUND")
 }
-fn format_liters(milliliters: &str) -> String {
-    let Some((int, fraction)) = milliliters.split_at_checked(milliliters.len().saturating_sub(3))
-    else {
-        return String::new();
-    };
+fn unavailable() -> super::PilotError {
+    problem(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "PILOT_SUMMARY_UNAVAILABLE",
+    )
+}
+
+fn format_liters(milliliters: &str) -> Result<String> {
+    if milliliters.is_empty() || !milliliters.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(unavailable());
+    }
+    // The database returns ASCII integer text; this split is a UTF-8 boundary.
+    let (int, fraction) = milliliters.split_at(milliliters.len().saturating_sub(3));
     let whole = if int.is_empty() { "0" } else { int };
-    format!("{whole}.{fraction:0>3}")
+    Ok(format!("{whole}.{fraction:0>3}"))
+}
+
+fn assemble_summary(
+    station: Uuid,
+    shift: Uuid,
+    closed: bool,
+    rows: Vec<SummaryRow>,
+) -> Result<ShiftSummary> {
+    let mut rows = rows.into_iter();
+    let grand = rows
+        .next()
+        .filter(|row| row.product_code.is_none())
+        .ok_or_else(unavailable)?;
+    let products = rows
+        .map(|row| {
+            Ok(ProductTotals {
+                product_code: row.product_code.ok_or_else(unavailable)?,
+                quantity_liters: format_liters(&row.quantity_ml)?,
+                total_cdf: row.total_cdf,
+                sales: row.sales,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(ShiftSummary {
+        shift_id: shift,
+        station_id: station,
+        closed,
+        total_cdf: grand.total_cdf,
+        voided_sales: grand.voided_sales,
+        products,
+    })
 }
 
 pub(super) async fn summary(
@@ -96,37 +135,13 @@ pub(super) async fn summary(
     .fetch_optional(&mut *tx)
     .await?
     .ok_or_else(missing)?;
-    let mut totals = sqlx::query_as::<_, SummaryRow>(SUMMARIZE)
+    let rows = sqlx::query_as::<_, SummaryRow>(SUMMARIZE)
         .bind(station)
         .bind(shift)
         .fetch_all(&mut *tx)
-        .await?
-        .into_iter();
-    let grand = totals.next().ok_or_else(|| {
-        problem(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "PILOT_SUMMARY_UNAVAILABLE",
-        )
-    })?;
-    let products = totals
-        .filter_map(|p| {
-            p.product_code.map(|product_code| ProductTotals {
-                product_code,
-                quantity_liters: format_liters(&p.quantity_ml),
-                total_cdf: p.total_cdf,
-                sales: p.sales,
-            })
-        })
-        .collect();
+        .await?;
     tx.commit().await?;
-    Ok(ShiftSummary {
-        shift_id: shift,
-        station_id: station,
-        closed,
-        total_cdf: grand.total_cdf,
-        voided_sales: grand.voided_sales,
-        products,
-    })
+    assemble_summary(station, shift, closed, rows)
 }
 
 pub(super) async fn void(
@@ -354,4 +369,49 @@ pub(super) async fn receipts(
         items,
         next_after_id,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shift_summary_rejects_an_invalid_aggregate_instead_of_displaying_it() {
+        let row = |product, quantity: &str| SummaryRow {
+            product_code: product,
+            quantity_ml: quantity.to_owned(),
+            total_cdf: "0".to_owned(),
+            sales: 0,
+            voided_sales: 0,
+        };
+        let id = Uuid::nil();
+        let unavailable = |error| {
+            matches!(
+                error,
+                super::super::PilotError::Problem(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "PILOT_SUMMARY_UNAVAILABLE"
+                )
+            )
+        };
+        assert!(assemble_summary(id, id, false, Vec::new()).is_err_and(unavailable));
+        assert!(
+            assemble_summary(
+                id,
+                id,
+                true,
+                vec![row(None, "0"), row(Some("diesel".to_owned()), "é00")]
+            )
+            .is_err_and(unavailable)
+        );
+        let valid = assemble_summary(
+            id,
+            id,
+            true,
+            vec![row(None, "0"), row(Some("diesel".to_owned()), "25")],
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(valid.products[0].quantity_liters, "0.025");
+    }
 }

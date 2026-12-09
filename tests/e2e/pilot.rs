@@ -9,7 +9,7 @@ fn build_pilot(state: storm_api::state::app_state::AppState) -> axum::Router {
 #[tokio::test]
 #[serial]
 async fn pilot_mounts_only_the_bootstrap_allowlist() {
-    let app = TestApp::spawn_with(build_pilot).await;
+    let app = TestApp::spawn_without_redis(build_pilot).await;
     let token = app.token().await;
     assert_eq!(app.get("/health").await.status(), 200);
     assert_eq!(app.get_auth("/api/v1/users/me", &token).await.status(), 200);
@@ -96,7 +96,7 @@ fn pilot_requires_its_own_configuration() {
 #[tokio::test]
 #[serial]
 async fn pilot_browser_preflight_allows_the_operation_header() {
-    let app = TestApp::spawn_with(build_pilot).await;
+    let app = TestApp::spawn_without_redis(build_pilot).await;
     let res = app
         .client
         .request(

@@ -1,7 +1,12 @@
+use crate::common::TestApp;
+use reqwest::StatusCode;
+use serial_test::serial;
+use storm_api::app::{DeploymentMode, create_app_for_mode};
+
 async fn restricted_pilot_app() -> (TestApp, sqlx::PgPool) {
     use sqlx::postgres::PgPoolOptions;
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    let app = TestApp::spawn_with(|mut state| {
+    let app = TestApp::spawn_without_redis(|mut state| {
         let options = state
             .pool
             .connect_options()
@@ -11,7 +16,6 @@ async fn restricted_pilot_app() -> (TestApp, sqlx::PgPool) {
             .password("fixture-runtime-role");
         state.pool = PgPoolOptions::new().connect_lazy_with(options);
         sender.send(state.pool.clone()).unwrap();
-        state.redis = None;
         create_app_for_mode(state, DeploymentMode::Pilot)
     })
     .await;
@@ -33,15 +37,11 @@ async fn apply_runtime_grants(app: &TestApp) {
         .unwrap();
 }
 
-use crate::common::TestApp;
-use reqwest::StatusCode;
-use serial_test::serial;
-use storm_api::app::{DeploymentMode, create_app_for_mode};
-
 #[tokio::test]
 #[serial]
 async fn pilot_requires_exact_schema_and_revokes_sessions_without_redis() {
     let (app, runtime_pool) = restricted_pilot_app().await;
+    assert!(storm_api::app::pilot_database_is_ready(&runtime_pool).await);
     assert_eq!(app.get("/ready").await.status(), StatusCode::OK);
     let (version, checksum): (i64, Vec<u8>) = sqlx::query_as(
         "SELECT version,checksum FROM _sqlx_migrations ORDER BY version DESC LIMIT 1",
@@ -101,6 +101,18 @@ async fn pilot_requires_exact_schema_and_revokes_sessions_without_redis() {
         .unwrap(),
         32
     );
+    // This is the end of a disposable fixture; remove the last migration row to
+    // distinguish a clean but behind schema ledger from a checksum mismatch.
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version=$1")
+        .bind(version)
+        .execute(&app.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.get("/ready").await.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert!(!storm_api::app::pilot_database_is_ready(&runtime_pool).await);
     runtime_pool.close().await;
     assert_eq!(app.get("/health").await.status(), StatusCode::OK);
     assert_eq!(
@@ -115,7 +127,9 @@ async fn pilot_sign_in_is_scoped_and_issues_independent_sessions() {
     use serde_json::{Value, json};
     use storm_api::services::auth_service::hash_password;
 
-    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
     let password = "test-fixture-password";
     let hash = hash_password(password).unwrap();
     let station: uuid::Uuid = sqlx::query_scalar("INSERT INTO users(id,name,username,password) VALUES(gen_random_uuid(),'Station','pilot-station',$1) RETURNING id")
@@ -284,7 +298,9 @@ async fn pilot_runtime_records_with_no_update_privileges_on_legacy_or_controls()
 #[tokio::test]
 #[serial]
 async fn pilot_ready_rejects_schema_owner_credentials() {
-    let app = TestApp::spawn_with(|state| create_app_for_mode(state, DeploymentMode::Pilot)).await;
+    let app =
+        TestApp::spawn_without_redis(|state| create_app_for_mode(state, DeploymentMode::Pilot))
+            .await;
     assert_eq!(app.get("/health").await.status(), StatusCode::OK);
     assert_eq!(
         app.get("/ready").await.status(),

@@ -47,6 +47,13 @@ impl FromStr for Liters {
 pub struct UnitPriceCdf(NonZeroI64);
 
 impl UnitPriceCdf {
+    /// Validates the exact integer representation read from the catalog.
+    pub(crate) fn from_micro_cdf(value: i64) -> Option<Self> {
+        NonZeroI64::new(value)
+            .filter(|micros| micros.get() > 0)
+            .map(Self)
+    }
+
     /// Returns the exact number of millionths of a CDF franc per liter.
     pub const fn micro_cdf(self) -> i64 {
         self.0.get()

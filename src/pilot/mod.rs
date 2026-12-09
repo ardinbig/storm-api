@@ -203,3 +203,40 @@ async fn shift_receipts(
         reconciliation::receipts(&pool, &user, id, page).await?,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn database_errors_are_logged_without_the_raw_reason() {
+        #[derive(Clone)]
+        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = Capture(output.clone());
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let error = sqlx::Error::Protocol("fixture-private-error".to_owned());
+            assert_eq!(
+                PilotError::from(error).into_response().status(),
+                StatusCode::INTERNAL_SERVER_ERROR
+            );
+        });
+        let bytes = output.lock().unwrap();
+        let logs = std::str::from_utf8(&bytes).unwrap();
+        assert!(logs.contains("pilot database request failed"));
+        assert!(!logs.contains("fixture-private-error"));
+    }
+}

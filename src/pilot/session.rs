@@ -118,22 +118,81 @@ async fn issue_session(
     password: String,
     role: &'static str,
 ) -> Result<Json<LoginSession>> {
-    let denied = || problem(StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS");
-    let internal = || {
-        problem(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "PILOT_SESSION_UNAVAILABLE",
-        )
-    };
-    let (id, hash) = account.ok_or_else(denied)?;
-    let valid =
-        tokio::task::spawn_blocking(move || auth_service::verify_password(&password, &hash))
-            .await
-            .map_err(|_| internal())?;
-    if !valid {
-        return Err(denied());
-    }
-    let token =
-        auth_service::create_pilot_token(config, &id.to_string(), role).map_err(|_| internal())?;
+    let (id, hash) = account.ok_or_else(invalid_credentials)?;
+    let verification =
+        tokio::task::spawn_blocking(move || auth_service::verify_password(&password, &hash));
+    require_verified_password(verification.await)?;
+    let token = auth_service::create_pilot_token(config, &id.to_string(), role)
+        .map_err(|_| session_unavailable())?;
     Ok(Json(LoginSession { id, role, token }))
+}
+
+fn invalid_credentials() -> super::PilotError {
+    problem(StatusCode::UNAUTHORIZED, "INVALID_CREDENTIALS")
+}
+
+fn session_unavailable() -> super::PilotError {
+    problem(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "PILOT_SESSION_UNAVAILABLE",
+    )
+}
+
+fn require_verified_password(
+    verification: std::result::Result<bool, tokio::task::JoinError>,
+) -> Result<()> {
+    match verification {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(invalid_credentials()),
+        Err(_) => Err(session_unavailable()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn pilot_does_not_issue_a_session_when_the_password_worker_is_cancelled() {
+        let task = tokio::spawn(std::future::pending::<bool>());
+        task.abort();
+        let result = require_verified_password(task.await);
+        assert!(matches!(
+            result,
+            Err(super::super::PilotError::Problem(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "PILOT_SESSION_UNAVAILABLE"
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn pilot_rejects_invalid_credentials_and_reports_an_unusable_signer() {
+        let correct = "fixture-password";
+        let hash = auth_service::hash_password(correct).unwrap();
+        let config = AuthConfig {
+            jwt_secret: "test-pilot-session-signing-fixture".into(),
+            jwt_expiry_hours: i64::MAX,
+        };
+        assert!(matches!(
+            issue_session(
+                &config,
+                Some((Uuid::nil(), hash.clone())),
+                "not-correct".into(),
+                "agent"
+            )
+            .await,
+            Err(super::super::PilotError::Problem(
+                StatusCode::UNAUTHORIZED,
+                "INVALID_CREDENTIALS"
+            ))
+        ));
+        assert!(matches!(
+            issue_session(&config, Some((Uuid::nil(), hash)), correct.into(), "agent").await,
+            Err(super::super::PilotError::Problem(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "PILOT_SESSION_UNAVAILABLE"
+            ))
+        ));
+    }
 }
