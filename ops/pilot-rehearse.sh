@@ -28,9 +28,18 @@ check_contract() {
 trusted_endpoint() { [[ $1 == "unix://$HOME/.docker/desktop/docker.sock" ]]; }
 
 verify_runtime() {
-    local uid
-    uid=$(docker exec "$1" id -u) || return 1
-    [[ $uid =~ ^[1-9][0-9]*$ ]]
+    local status
+    # The image execs storm-api as PID 1. Read that process, not the UID of docker exec.
+    status=$(docker exec "$1" cat /proc/1/status) || return 1
+    awk '$1 == "Name:" { api = ($2 == "storm-api") }
+         $1 == "Uid:" { nonroot = ($3 ~ /^[1-9][0-9]*$/) }
+         END { exit !(api && nonroot) }' <<< "$status"
+}
+
+wait_stopped() {
+    local exit_status
+    exit_status=$(timeout 12 docker --host "$socket" wait "$1") || return 1
+    [[ $exit_status == 0 ]]
 }
 
 cleanup_fixture() {
@@ -204,7 +213,8 @@ for _ in {1..20}; do
     [[ $draining != 503 ]] || break
     sleep 0.2
 done
-[[ $draining == 503 && $(timeout 12 docker wait "$api") == 0 ]]
+[[ $draining == 503 ]]
+wait_stopped "$api"
 docker start "$api" >/dev/null; ready
 new_pid=$(docker inspect -f '{{.State.Pid}}' "$api")
 [[ $new_pid -gt 0 && $new_pid != "$old_pid" ]]

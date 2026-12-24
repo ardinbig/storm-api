@@ -50,12 +50,6 @@ check reject 'rejects unexpected served routes' check_contract "$tmp/template.js
 check pass 'accepts the trusted Desktop socket path' trusted_endpoint "unix://$HOME/.docker/desktop/docker.sock"
 check reject 'rejects a different local Unix socket' trusted_endpoint 'unix:///var/run/docker.sock'
 check reject 'rejects a remote Docker endpoint' trusted_endpoint 'tcp://fixture.invalid:2375'
-actual_uid=1001
-docker() { [[ "$*" == 'exec fixture-api id -u' ]] || return 99; printf '%s\n' "$actual_uid"; }
-check pass 'accepts nonzero effective API UID' verify_runtime fixture-api
-actual_uid=0
-check reject 'rejects effective root API UID' verify_runtime fixture-api
-
 # A resource returned no ID to the caller; Docker lookup must find it by name.
 removed="$tmp/removed"
 docker() {
@@ -76,4 +70,29 @@ rm -f -- "$removed"
 
 rc=0; finish_status 7 true || rc=$?
 [[ $rc == 7 ]] || { printf 'FAIL: workflow error did not retain exit 7\n'; failures=$((failures + 1)); }
+
+# The shutdown deadline must use the same verified socket as all other commands.
+socket="unix://$HOME/.docker/desktop/docker.sock"
+timeout() {
+    [[ "$*" == "12 docker --host $socket wait fixture-api" ]] || return 99
+    printf '0\n'
+}
+# Do not let the test double fall through to an unrelated Docker context.
+check pass 'graceful shutdown wait is bounded and uses the verified socket' wait_stopped fixture-api
+unset -f timeout
+
+# Distinguish PID 1 from the Docker exec process, and effective from real UID.
+docker() {
+    if [[ "$*" == 'exec fixture-api cat /proc/1/status' ]]; then
+        printf 'Name:\t%s\nUid:\t%s\t%s\t1001\t1001\n' "$process_name" "$real_uid" "$effective_uid"
+    else
+        return 99
+    fi
+}
+process_name=storm-api real_uid=0 effective_uid=1001
+check pass 'verifies the effective UID of the API as PID 1' verify_runtime fixture-api
+real_uid=1001 effective_uid=0
+check reject 'rejects an API process with zero effective UID' verify_runtime fixture-api
+process_name=unrelated effective_uid=1001
+check reject 'a different non-root PID 1 cannot stand in for the API' verify_runtime fixture-api
 [[ $failures == 0 ]]
