@@ -26,3 +26,32 @@ A system account with the live `user` role serves as its own station-manager ide
 - Before any real rollout, prove encrypted backups and restore to a **different isolated database**; compare exact receipt IDs, shift counts and CDF totals. Document the agreed recovery time/data-loss targets and how to account for any post-backup physical tickets or transactions. Don’t restore over legitimate new sales. Check that the restored pause state matches policy before traffic is allowed.
 - Use liveness/readiness, host disk/database alarms and bounded application latency/error checks. Test that failure reaches a named responder. Do not log JWTs, credentials, NFC/customer data or raw fuel request bodies. Investigate unresolved outcomes or mismatches without exposing sensitive references to shared logs.
 - Keep hosted staging, shadow shift, station report source, alert delivery, real-data import and production enablement as independent sign-offs. No launch on unauthorized scope, duplicate effect, unexplained difference, incorrect migration or failed restore. The client contract is served at `/api/v1/pilot/openapi.json`; legacy Swagger is not the pilot contract.
+
+## Repeat the local release rehearsal
+
+From the clean Storm API checkout, use the exact tested Git SHA and full local image ID (`sha256:…`). The image must carry `org.opencontainers.image.revision` for that SHA and default to `appuser`. This command is **only for disposable local fixtures** on the `desktop-linux` Docker context; it is not a staging or deployment command. It never needs access to an existing database or credentials.
+
+```bash
+set -euo pipefail
+unset DOCKER_HOST DOCKER_CONTEXT BUILDX_BUILDER
+endpoint="unix://$HOME/.docker/desktop/docker.sock"
+[[ $(docker context inspect desktop-linux --format '{{.Endpoints.docker.Host}}') == "$endpoint" ]]
+[[ -S ${endpoint#unix://} && ! -L ${endpoint#unix://} ]]
+builder=$(docker --host "$endpoint" buildx inspect default)
+[[ $(awk '$1=="Driver:" {print $2}' <<< "$builder") == docker ]]
+[[ $(awk '$1=="Endpoint:" {print $2}' <<< "$builder") == default ]]
+bash ops/tests/pilot-rehearse-test.sh
+revision=$(git rev-parse --verify HEAD)
+build_dir=$(mktemp -d "$HOME/.cache/storm-pilot-build.XXXXXXXX")
+git archive "$revision" | tar -xf - -C "$build_dir"
+docker --host "$endpoint" buildx build --builder default --load \
+  --label "org.opencontainers.image.revision=$revision" \
+  --tag "storm-api-pilot-check:local-$revision" "$build_dir"
+image_id=$(docker --host "$endpoint" image inspect --format '{{.Id}}' \
+  "storm-api-pilot-check:local-$revision")
+bash ops/pilot-rehearse.sh "$revision" "$image_id"
+```
+
+The isolated build context excludes ignored and untracked files. Invoke the rehearsal from the Git checkout so it can archive the candidate and the migration-007 baseline. The baseline commit `286f0c68416bfa4ef4e4f4982f832a646dbf30d4` must be available locally. Runtime prerequisites: Bash, Docker Desktop with the local `desktop-linux` Unix-socket context, a locally available `postgres:18-bookworm` image, SQLx CLI, curl, jq, OpenSSL, Python 3.11+ with `libargon2.so.1`, ripgrep, and standard Git and GNU coreutils. The runner uses only a new labeled network and containers, loopback API/DB ports, and ephemeral fixture credentials.
+
+Expected: `Synthetic shift rehearsal exit: 0`, a `complete` marker and an `exit-status` containing `0` under the printed private `$HOME/.cache/storm-pilot-rehearsals/run.*` directory. The runner verifies the exact image, fresh installation and upgrade, OpenAPI, lost response/restart and same-receipt replay, mismatch and close, a separate restored database in the disposable PostgreSQL cluster with writes paused, and fixture marker redaction. It removes its own runtime containers/network and discards raw fixture logs and the temporary dump. Record the SHA, local image ID and the sanitized output, not raw data or credentials. A local pass does not approve publishing, deployment, a station shadow shift, or live writes.
