@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1](https://github.com/ardinbig/storm-api/compare/v0.3.0...v0.3.1) - 2026-12-25
+
+### Added
+
+- expose pilot reconciliation and publish the fuel API contract
+- verify pilot database readiness and persist session revocation
+- reconcile shifts and preserve append-only sale corrections
+- record station-scoped fills with durable CDF receipts
+- add exact-price catalog and immutable fuel sale storage
+- calculate pilot fuel totals with exact CDF amounts
+- isolate fuel pilot from legacy financial routes
+
+### Fixed
+
+- *(pilot)* verify the API process and pin shutdown to the local daemon
+- reject invalid pilot data and verify failure boundaries
+- enforce pilot release gates and audit closed shifts
+- scope pilot sign-in and enforce least-privilege runtime access
+
+### Other
+
+- Merge pull request #43 from ardinbig/develop
+- *(pilot)* make release rehearsal reproducible
+- prove pilot identity, session, and telemetry boundaries
+- cover rejected pilot writes and reconciliation errors
+- verify pilot shift and station concurrency with PostgreSQL
+- bundle Swagger UI without a separate GitHub download
+
 ## [0.3.0](https://github.com/ardinbig/storm-api/compare/v0.2.0...v0.3.0) - 2026-11-30
 
 ### Added
