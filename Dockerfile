@@ -5,11 +5,11 @@ FROM rust:slim-bookworm AS builder
 
 WORKDIR /app
 
-ARG CARGO_PROFILE_RELEASE_LTO
-ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS
-ARG CARGO_PROFILE_RELEASE_PANIC
-ARG CARGO_PROFILE_RELEASE_STRIP
-ARG CARGO_PROFILE_RELEASE_DEBUG
+ARG CARGO_PROFILE_RELEASE_LTO=fat
+ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+ARG CARGO_PROFILE_RELEASE_PANIC=abort
+ARG CARGO_PROFILE_RELEASE_STRIP=symbols
+ARG CARGO_PROFILE_RELEASE_DEBUG=0
 
 ENV CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO} \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS} \
@@ -29,7 +29,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     cargo build --release --locked && rm -rf src
 
-# Build the real application
+# Build the real application and embed the exact schema in the readiness probe.
+COPY build.rs ./
+COPY migrations ./migrations
 COPY src ./src
 # Touch main.rs so cargo detects source change
 RUN touch src/main.rs

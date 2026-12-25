@@ -242,3 +242,10 @@ Graceful shutdown listens for `SIGTERM` / `Ctrl+C`, flips the readiness flag to 
 | Testing               | sqlx::test, mockall, testcontainers, reqwest         |
 | Containerization      | Docker (multi-stage), Docker Compose                 |
 | CI                    | GitHub Actions                                       |
+
+### Deployment mode
+
+Set `STORM_API_MODE=legacy` explicitly for existing development/demo workflows.
+The separate `pilot` profile records fuel and reconciles shifts without moving money.
+See [Pilot policy](docs/pilot-policy.md) and the [runbook](docs/pilot-runbook.md).
+The pilot contract is `/api/v1/pilot/openapi.json`; hosted deployment requires separate approval.

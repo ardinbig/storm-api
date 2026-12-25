@@ -43,6 +43,15 @@ use crate::{
 };
 use open_api::ApiDoc;
 
+/// Selects the routes available to this process.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DeploymentMode {
+    /// Existing development/demo routes, including legacy money operations.
+    Legacy,
+    /// Allowlisted fuel pilot routes; legacy money operations cannot be mounted.
+    Pilot,
+}
+
 /// Maximum duration for a single request before the server responds with
 /// `408 Request Timeout`.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -77,14 +86,76 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 ///
 /// Any unmatched path returns **404**.
 pub fn create_app(state: AppState) -> Router {
+    create_app_for_mode(state, DeploymentMode::Legacy)
+}
+
+/// Constructs a router for an explicitly chosen deployment mode.
+///
+/// Pilot mode mounts an independent allowlist rather than filtering the legacy
+/// router. New legacy endpoints therefore do not become reachable in the pilot.
+pub fn create_app_for_mode(state: AppState, mode: DeploymentMode) -> Router {
+    let routes = match mode {
+        DeploymentMode::Legacy => legacy_routes(&state),
+        DeploymentMode::Pilot => pilot_routes(&state),
+    };
+    routes
+        .layer(
+            ServiceBuilder::new()
+                .layer(TraceLayer::new_for_http())
+                .layer(CompressionLayer::new())
+                .layer(TimeoutLayer::with_status_code(
+                    StatusCode::REQUEST_TIMEOUT,
+                    REQUEST_TIMEOUT,
+                ))
+                .layer(cors_layer(mode)),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            request_counter::request_counter,
+        ))
+        .fallback(not_found)
+        .with_state(state)
+}
+
+/// Checks the pilot schema and actual runtime grants before accepting traffic.
+pub async fn pilot_database_is_ready(pool: &sqlx::PgPool) -> bool {
+    crate::pilot::readiness::database_is_ready(pool).await
+}
+
+fn pilot_routes(state: &AppState) -> Router<AppState> {
+    use crate::handlers::health_handler;
+    Router::new()
+        .route("/api/v1/users/me", get(user_handler::me))
+        .merge(crate::pilot::routes())
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            crate::pilot::session::authenticate,
+        ))
+        .route("/health", get(health_handler::health))
+        .route("/ready", get(crate::pilot::readiness::ready))
+        .route(
+            "/api/v1/pilot/openapi.json",
+            get(crate::pilot::contract::document),
+        )
+        .route(
+            "/api/v1/auth/login",
+            post(crate::pilot::session::manager_login),
+        )
+        .route(
+            "/api/v1/agents/login",
+            post(crate::pilot::session::operator_login),
+        )
+}
+
+fn legacy_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .merge(routes::health::routes())
         .merge(public_routes())
-        .merge(protected_routes(&state))
+        .merge(protected_routes(state))
         .merge(
             Router::new()
-                .nest("/api/v1/agents", routes::agents::routes(&state))
-                .nest("/api/v1/prices", routes::prices::routes(&state))
+                .nest("/api/v1/agents", routes::agents::routes(state))
+                .nest("/api/v1/prices", routes::prices::routes(state))
                 .nest("/api/v1/stations", routes::stations::routes())
                 .route_layer(middleware::from_fn_with_state(
                     state.clone(),
@@ -102,22 +173,6 @@ pub fn create_app(state: AppState) -> Router {
                 )),
         )
         .merge(SwaggerUi::new("/api/v1/docs").url("/api-doc/openapi.json", ApiDoc::openapi()))
-        .layer(
-            ServiceBuilder::new()
-                .layer(TraceLayer::new_for_http())
-                .layer(CompressionLayer::new())
-                .layer(TimeoutLayer::with_status_code(
-                    StatusCode::REQUEST_TIMEOUT,
-                    REQUEST_TIMEOUT,
-                ))
-                .layer(cors_layer()),
-        )
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
-            request_counter::request_counter,
-        ))
-        .fallback(not_found)
-        .with_state(state)
 }
 
 /// Returns the public, unauthenticated routes.
@@ -160,15 +215,19 @@ fn protected_routes(state: &AppState) -> Router<AppState> {
 }
 
 /// Builds a permissive CORS layer that allows any origin, common HTTP methods,
-/// and the `Content-Type`, `Authorization`, and `X-Idempotency-Key` headers.
-fn cors_layer() -> CorsLayer {
+/// and `Content-Type`, `Authorization`, and the mode-specific operation header.
+fn cors_layer(mode: DeploymentMode) -> CorsLayer {
+    let operation_header = match mode {
+        DeploymentMode::Legacy => idempotency::IDEMPOTENCY_HEADER_NAME,
+        DeploymentMode::Pilot => crate::pilot::IDEMPOTENCY_HEADER_NAME,
+    };
     CorsLayer::new()
         .allow_origin(tower_http::cors::Any)
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
         .allow_headers([
             header::CONTENT_TYPE,
             header::AUTHORIZATION,
-            HeaderName::from_static(idempotency::IDEMPOTENCY_HEADER_NAME),
+            HeaderName::from_static(operation_header),
         ])
 }
 

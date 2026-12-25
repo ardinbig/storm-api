@@ -9,3 +9,5 @@ mod error;
 mod idempotency;
 mod model;
 mod password;
+
+mod fuel_amounts;
